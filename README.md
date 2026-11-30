@@ -38,7 +38,7 @@ By default the server only answers on this computer (127.0.0.1), so nobody else 
 
 | Part | File | Notes |
 |---|---|---|
-| Server | `server.js`, `api/index.js` | Node's built-in `http`, no framework; `api/index.js` runs the same handler as a Vercel function. Serves `public/`, plus `POST /api/chat` (streamed reply), `POST /api/report` (reads a report and returns its values as JSON) and `POST /api/prescription` (reads a prescription into a medicine list). |
+| Server | `server.js`, `api/*.js` | Node's built-in `http`, no framework; the `api/*.js` files run the same handler as Vercel functions. Serves `public/`, plus `POST /api/chat` (streamed reply), `POST /api/report` (reads a report and returns its values as JSON) and `POST /api/prescription` (reads a prescription into a medicine list). |
 | AI | `lib/prompts.js` | One system prompt shared by both AIs. It sets the rules: no diagnosis, no dose changes, one triage level per reply. Claude Opus 5.5 also uses the server-side refusal fallback. |
 | Local AI | `lib/local-ai.js` | Ollama's `/api/chat`, streamed. Report extraction uses a JSON schema, and PDFs are converted to text with pdf.js. |
 | Safety | `lib/redflags.js` | Fixed keyword rules in English, Kannada, Hindi and romanised Hindi/Kannada, ignoring simple English negations ("no chest pain"). They run before the AI is called, so the emergency card appears even if the AI fails. |
@@ -49,7 +49,7 @@ By default the server only answers on this computer (127.0.0.1), so nobody else 
 
 ## Put it online (Vercel + Gemini)
 
-The pages are plain files and the AI routes run as one Vercel function (`api/index.js`, which reuses `server.js`). `vercel.json` sets this up.
+The pages are plain files and each AI route runs as a small Vercel function in `api/` that reuses the handler in `server.js`. `vercel.json` sets this up.
 
 1. Get a free Gemini API key at [Google AI Studio](https://aistudio.google.com/apikey).
 2. On [vercel.com](https://vercel.com), sign up with GitHub (the free Hobby plan needs no card), choose **Add New → Project**, and import this repo. Leave the build settings as they are.

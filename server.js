@@ -239,7 +239,7 @@ export function allowRequest(ip, now = Date.now()) {
   return true;
 }
 
-// One handler for both the local server and the Vercel function in api/index.js.
+// One handler for both the local server and the Vercel functions in api/.
 export async function handle(req, res) {
   try {
     if (req.method === "GET" && req.url === "/api/info") return sendJson(res, 200, { provider: PROVIDER });
