@@ -4,6 +4,6 @@
   "start_url": "./#today",
   "display": "standalone",
   "background_color": "#FBFCFE",
-  "theme_color": "#2340A8",
+  "theme_color": "#FBFCFE",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

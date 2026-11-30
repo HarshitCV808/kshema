@@ -106,7 +106,9 @@ input, textarea { caret-color: var(--blue); }
 .tabs a[aria-current="page"] { color: var(--blue); font-weight: 600; }
 .tabs a[aria-current="page"] .i { stroke-width: 2.5; }
 
-main { max-width: 1120px; margin: 0 auto; padding: 18px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); outline: none; }
+main { max-width: 1120px; margin: 0 auto; padding: 18px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); }
+/* The page moves focus here after each screen change, for screen readers; it is not a control, so no ring. */
+main:focus, main:focus-visible { outline: none; }
 
 @media (min-width: 900px) {
   .top { padding: 10px 28px; }

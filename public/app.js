@@ -63,6 +63,9 @@ let justTicked = ""; // the dose whose tick should draw in on the next render
 
 const person = () => state.people.find((p) => p.id === state.activeId) ?? state.people[0];
 const nameOf = (p) => p.name || t(`rel_${p.relation}`);
+// "For you" rather than "For Me" when the notebook is the user's own and has no name.
+const isYou = (p) => p.relation === "self" && !p.name;
+const forLine = (p) => (isYou(p) ? t("forYou") : t("forName", { name: nameOf(p) }));
 
 function save() {
   try {
@@ -180,7 +183,7 @@ function viewToday() {
     <div class="day-head">
       <p class="date">${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))}</p>
       <h1>${esc(t(h < 12 ? "goodMorning" : h < 17 ? "goodAfternoon" : "goodEvening"))}</h1>
-      <p class="sub">${esc(t("todayFor", { name: nameOf(p) }))}</p>
+      <p class="sub">${esc(isYou(p) ? t("todayYou") : t("todayFor", { name: nameOf(p) }))}</p>
     </div>
     <div class="today-grid">
       <div class="today-main">
@@ -254,7 +257,7 @@ function viewMeds() {
     : "";
   return `${pageHead(t("navMeds"), `
       <label class="btn quiet">${icon("camera")}${esc(t("scanRx"))}<input type="file" class="sr-only" id="rx-file" accept="image/*,application/pdf"></label>
-      <button class="btn" data-action="open-med">${icon("plus")}${esc(t("addMed"))}</button>`, esc(t("forName", { name: nameOf(p) })))}
+      <button class="btn" data-action="open-med">${icon("plus")}${esc(t("addMed"))}</button>`, esc(forLine(p)))}
     ${week}
     <div class="list">${p.meds.map((m) => medRow(m, key)).join("") || emptyState(t("noMedsYet"))}</div>`;
 }
@@ -333,7 +336,7 @@ function viewReadings() {
   }).join("");
   const missing = types.filter((type) => !p.vitals.some((v) => v.type === type));
   const recent = [...p.vitals].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 15);
-  return `${pageHead(t("navVitals"), `<button class="btn" data-action="open-vital">${icon("plus")}${esc(t("logReading"))}</button>`, esc(t("forName", { name: nameOf(p) })))}
+  return `${pageHead(t("navVitals"), `<button class="btn" data-action="open-vital">${icon("plus")}${esc(t("logReading"))}</button>`, esc(forLine(p)))}
     ${alerts.map(([v, k]) => `<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p><a class="btn danger small" href="tel:108">108</a></div>`).join("")}
     ${p.vitals.length ? `<div class="seg" role="radiogroup" aria-label="${esc(t("showLast"))}">${[7, 30, 90].map((d) =>
       `<button role="radio" aria-checked="${range === d}" data-action="range" data-days="${d}">${esc(t("daysN", { n: d }))}</button>`).join("")}</div>` : ""}
@@ -372,7 +375,7 @@ function viewAsk() {
     : `<div class="ask-intro"><p>${esc(t("askIntro"))}</p><div class="chips">${["try1", "try2", "try3"]
         .map((k) => `<button class="chip-btn" data-action="suggest" data-text="${esc(t(k))}">${esc(t(k))}</button>`).join("")}</div></div>`;
   return `<div class="ask">
-    ${pageHead(t("navAsk"), p.chat.length ? `<button class="btn quiet small" data-action="clear-chat"${busy ? " disabled" : ""}>${esc(t("clearChat"))}</button>` : "", esc(t("forName", { name: nameOf(p) })))}
+    ${pageHead(t("navAsk"), p.chat.length ? `<button class="btn quiet small" data-action="clear-chat"${busy ? " disabled" : ""}>${esc(t("clearChat"))}</button>` : "", esc(forLine(p)))}
     ${aiProvider === "gemini" ? `<p class="demo-note" role="note">${esc(t("demoNotice"))}</p>` : ""}
     <a class="check-cta" href="#check">${icon("stetho", 22)}<span><strong>${esc(t("notWell"))}</strong>${esc(t("checkCta"))}</span>${icon("chevron", 18)}</a>
     <div id="chat-log" class="chat-log" aria-live="polite" aria-busy="${busy}">${intro}${p.chat.map(msgHtml).join("")}</div>
@@ -585,7 +588,7 @@ const DANGERS = ["d_chest", "d_breath", "d_faint", "d_weak", "d_confused", "d_bl
 
 function viewCheck() {
   const p = person();
-  return `${backLink("ask")}${pageHead(t("checkTitle"), "", esc(t("forName", { name: nameOf(p) })))}
+  return `${backLink("ask")}${pageHead(t("checkTitle"), "", esc(forLine(p)))}
   <form id="check-form" class="check">
     <fieldset class="card danger-q"><legend><h2>${esc(t("q_danger"))}</h2></legend>
       <p class="quiet small">${esc(t("q_dangerHint"))}</p>
@@ -655,7 +658,7 @@ function viewVisits() {
   const p = person();
   const up = upcomingAppts(p);
   const past = p.appts.filter((a) => !up.includes(a)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)).slice(0, 10);
-  return `${backLink()}${pageHead(t("nav_visits"), `<button class="btn" data-action="open-visit">${icon("plus")}${esc(t("addVisit"))}</button>`, esc(t("forName", { name: nameOf(p) })))}
+  return `${backLink()}${pageHead(t("nav_visits"), `<button class="btn" data-action="open-visit">${icon("plus")}${esc(t("addVisit"))}</button>`, esc(forLine(p)))}
     <h2 class="sub-head">${esc(t("upcoming"))}</h2>
     ${up.length ? `<div class="list">${up.map(visitCard).join("")}</div>` : emptyState(t("noVisits"))}
     ${past.length ? `<h2 class="sub-head">${esc(t("past"))}</h2><div class="list past">${past.map(visitCard).join("")}</div>` : ""}`;
@@ -677,7 +680,7 @@ function reportCard(r) {
 
 function viewReports() {
   const p = person();
-  return `${backLink()}${pageHead(t("nav_reports"), `<label class="btn">${icon("upload")}${esc(t("addReport"))}<input type="file" class="sr-only" id="report-file" accept="${REPORT_TYPES.join(",")}"></label>`, esc(t("forName", { name: nameOf(p) })))}
+  return `${backLink()}${pageHead(t("nav_reports"), `<label class="btn">${icon("upload")}${esc(t("addReport"))}<input type="file" class="sr-only" id="report-file" accept="${REPORT_TYPES.join(",")}"></label>`, esc(forLine(p)))}
     ${p.reports.length ? `<div class="list">${p.reports.map(reportCard).join("")}</div>` : emptyState(t("noReports"))}`;
 }
 
