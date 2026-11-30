@@ -4,7 +4,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { findRedFlags } from "./lib/redflags.js";
-import { LANGS, LEVELS, REPORT_PROMPT, REPORT_SCHEMA, SYSTEM_PROMPT } from "./lib/prompts.js";
+import { LANGS, LEVELS, REPORT_PROMPT, REPORT_SCHEMA, RX_PROMPT, RX_SCHEMA, SYSTEM_PROMPT } from "./lib/prompts.js";
 import { HttpError, LOCAL_MODEL, localJson, localStream, pdfText } from "./lib/local-ai.js";
 import { GEMINI_MODEL, geminiJson, geminiStream } from "./lib/gemini.js";
 
@@ -29,6 +29,8 @@ const MIME = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
+  ".woff2": "font/woff2",
 };
 
 let client;
@@ -67,6 +69,11 @@ const lang = (code) => LANGS[code] || LANGS.en;
 
 // Trust boundary: the page sends history, but we only pass well-formed text turns,
 // merged so roles alternate and the last turn is the user's.
+// The newest question alone is screened for red flags. cleanMessages merges an unanswered earlier
+// question into it, and that one already raised its alarm, so it must not raise it again.
+export const latestUserText = (raw) =>
+  String(raw.findLast((m) => m?.role === "user" && typeof m.content === "string")?.content ?? "").slice(0, 4000);
+
 export function cleanMessages(raw) {
   if (!Array.isArray(raw)) throw new HttpError(400, "bad_messages");
   const out = [];
@@ -107,7 +114,7 @@ async function* claudeStream(patient, messages, signal) {
 async function chat(req, res) {
   const body = await readJson(req);
   const messages = cleanMessages(body.messages);
-  const flags = findRedFlags(messages.at(-1).content);
+  const flags = findRedFlags(latestUserText(body.messages));
   const record = String(body.context || "").slice(0, 20000);
 
   const levels = (LEVELS[body.lang] || LEVELS.en).map((l) => `**${l}**`).join(", ");
@@ -137,24 +144,19 @@ async function chat(req, res) {
   res.end();
 }
 
-async function report(req, res) {
-  const body = await readJson(req);
+// Read a document (PDF or photo) into JSON matching `schema`, with whichever AI is configured.
+async function extract(body, prompt, schema) {
   if (!REPORT_TYPES.includes(body.mediaType) || typeof body.data !== "string" || !body.data) {
     throw new HttpError(400, "bad_file");
   }
   const pdf = body.mediaType === "application/pdf";
-  const prompt = `${REPORT_PROMPT}\nWrite title and summary in ${lang(body.lang)}.`;
-
-  if (PROVIDER === "gemini") {
-    return sendJson(res, 200, await geminiJson(prompt, { schema: REPORT_SCHEMA, file: { mimeType: body.mediaType, data: body.data } }));
-  }
+  if (PROVIDER === "gemini") return geminiJson(prompt, { schema, file: { mimeType: body.mediaType, data: body.data } });
   if (PROVIDER === "local") {
-    if (!pdf) return sendJson(res, 200, await localJson(prompt, { schema: REPORT_SCHEMA, images: [body.data] }));
+    if (!pdf) return localJson(prompt, { schema, images: [body.data] });
     const text = await pdfText(body.data);
     if (text.replace(/\s/g, "").length < 40) throw new HttpError(422, "scanned_pdf");
-    return sendJson(res, 200, await localJson(`${prompt}\n\nDocument text:\n${text.slice(0, 40000)}`, { schema: REPORT_SCHEMA }));
+    return localJson(`${prompt}\n\nDocument text:\n${text.slice(0, 40000)}`, { schema });
   }
-
   const file = pdf
     ? { type: "document", source: { type: "base64", media_type: body.mediaType, data: body.data } }
     : { type: "image", source: { type: "base64", media_type: body.mediaType, data: body.data } };
@@ -162,15 +164,36 @@ async function report(req, res) {
     model: MODEL,
     max_tokens: 16000,
     ...FALLBACK,
-    output_config: { effort: "medium", format: { type: "json_schema", schema: REPORT_SCHEMA } },
+    output_config: { effort: "medium", format: { type: "json_schema", schema } },
     messages: [{ role: "user", content: [file, { type: "text", text: prompt }] }],
   });
   if (msg.stop_reason === "refusal") throw new HttpError(422, "refused");
   try {
-    sendJson(res, 200, JSON.parse(msg.content.find((b) => b.type === "text")?.text));
+    return JSON.parse(msg.content.find((b) => b.type === "text")?.text);
   } catch {
     throw new HttpError(502, "failed");
   }
+}
+
+async function report(req, res) {
+  const body = await readJson(req);
+  sendJson(res, 200, await extract(body, `${REPORT_PROMPT}\nWrite title and summary in ${lang(body.lang)}.`, REPORT_SCHEMA));
+}
+
+// Prescription photo to a draft medicine list; the page asks the family to check every line.
+async function prescription(req, res) {
+  const body = await readJson(req);
+  const out = await extract(body, RX_PROMPT, RX_SCHEMA);
+  // Trust boundary: keep only well-formed doses so a misread can't break the page.
+  out.medicines = (Array.isArray(out.medicines) ? out.medicines : []).slice(0, 20).map((m) => ({
+    name: String(m.name || "").slice(0, 80),
+    strength: String(m.strength || "").slice(0, 40),
+    pattern: [0, 1, 2].map((i) => Math.min(10, Math.max(0, Number(m.pattern?.[i]) || 0))),
+    food: ["before", "after", "with", "anytime"].includes(m.food) ? m.food : "after",
+    days: Math.min(365, Math.max(0, Math.round(Number(m.days) || 0))),
+    as_needed: Boolean(m.as_needed),
+  })).filter((m) => m.name);
+  sendJson(res, 200, out);
 }
 
 async function serveStatic(req, res) {
@@ -195,8 +218,8 @@ async function serveStatic(req, res) {
 // attributes are allowed because the page sets per-medicine colours with them.
 const SECURITY_HEADERS = {
   "content-security-policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-    "font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
+    "img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
 };
@@ -216,16 +239,18 @@ export function allowRequest(ip, now = Date.now()) {
   return true;
 }
 
-const server = http.createServer(async (req, res) => {
+// One handler for both the local server and the Vercel function in api/index.js.
+export async function handle(req, res) {
   try {
     if (req.method === "GET" && req.url === "/api/info") return sendJson(res, 200, { provider: PROVIDER });
     if (req.method === "POST" && req.url.startsWith("/api/")) {
-      // Behind Render's proxy the visitor's address is the first x-forwarded-for entry.
+      // Behind a host's proxy (Vercel, Render) the visitor's address is the first x-forwarded-for entry.
       const ip = req.headers["x-forwarded-for"]?.split(",")[0].trim() || req.socket.remoteAddress;
       if (!allowRequest(ip)) return sendJson(res, 429, { error: "busy" });
     }
     if (req.method === "POST" && req.url === "/api/chat") return await chat(req, res);
     if (req.method === "POST" && req.url === "/api/report") return await report(req, res);
+    if (req.method === "POST" && req.url === "/api/prescription") return await prescription(req, res);
     if (req.method === "GET") return await serveStatic(req, res);
     sendJson(res, 405, { error: "method_not_allowed" });
   } catch (err) {
@@ -235,7 +260,9 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) sendJson(res, status, { error: code });
     else res.end();
   }
-});
+}
+
+const server = http.createServer(handle);
 
 // Tests import this file for its helpers, so only listen when run directly.
 if (import.meta.main) server.listen(PORT, HOST, () =>

@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  adherence, addDays, adviceKey, classifyVital, dueReminders, isActiveOn, rangeFlag, stockDays, toFahrenheit,
+  adherence, addDays, adviceKey, classifyVital, dueReminders, isActiveOn, migrate, rangeFlag, stockDays, toFahrenheit, trend,
 } from "../public/logic.js";
 import { findRedFlags } from "../lib/redflags.js";
-import { cleanMessages } from "../server.js";
+import { cleanMessages, latestUserText } from "../server.js";
 
 const bp = (sys, dia) => ({ type: "bp", values: { sys, dia } });
 const sugar = (value, context) => ({ type: "sugar", values: { value }, context });
@@ -146,4 +146,38 @@ test("chat history from the page is cleaned before reaching the AI", () => {
   assert.equal(out.length, 1); // injected system turn and empty turn removed
   assert.throws(() => cleanMessages([{ role: "assistant", content: "hello" }]));
   assert.throws(() => cleanMessages("not a list"));
+});
+
+test("trend summarises one reading type over a window", () => {
+  const now = new Date("2026-11-30T12:00:00Z");
+  const at = (d) => new Date(now - d * 864e5).toISOString();
+  const vitals = [
+    { type: "bp", values: { sys: 150, dia: 95 }, at: at(1) },
+    { type: "bp", values: { sys: 120, dia: 78 }, at: at(3) },
+    { type: "bp", values: { sys: 140, dia: 90 }, at: at(40) }, // outside 30 days
+    { type: "sugar", values: { value: 99 }, context: "fasting", at: at(2) },
+  ];
+  const t = trend(vitals, "bp", 30, now);
+  assert.equal(t.list.length, 2);
+  assert.deepEqual(t.main, { avg: 135, min: 120, max: 150 });
+  assert.deepEqual(t.dia, { avg: 86.5, min: 78, max: 95 });
+  assert.equal(t.inRange, 1);
+  assert.equal(trend(vitals, "pulse", 30, now).main, null);
+});
+
+test("old single-person data becomes the first family member", () => {
+  const m = migrate({ profile: { name: "Lakshmi", age: "58" }, meds: [{ id: "a" }], settings: { lang: "kn" } });
+  assert.equal(m.people.length, 1);
+  assert.equal(m.people[0].name, "Lakshmi");
+  assert.equal(m.people[0].meds[0].id, "a");
+  assert.equal(m.settings.lang, "kn");
+  assert.equal(migrate(m), m); // already new format
+});
+
+test("only the newest question is screened, not an unanswered earlier one", () => {
+  // The AI failed after the first question, so the page sends two user turns in a row.
+  const history = [{ role: "user", content: "Warning signs present: Chest pain or pressure" }, { role: "user", content: "What does HbA1c mean?" }];
+  assert.equal(cleanMessages(history).length, 1); // merged for the AI
+  assert.deepEqual(findRedFlags(latestUserText(history)), []);
+  assert.deepEqual(findRedFlags(latestUserText([...history, { role: "user", content: "now she can't breathe" }])), ["breathing"]);
 });

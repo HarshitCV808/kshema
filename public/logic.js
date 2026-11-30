@@ -168,3 +168,40 @@ export function dueReminders({ meds, taken, appts, slotTimes }, now = new Date()
   }
   return out;
 }
+
+// Readings of one type within the last `days` days (oldest first), with summary numbers.
+// For BP the numbers are of the upper (systolic) value; dia stats come along separately.
+export function trend(vitals, type, days, now = new Date()) {
+  const from = now - days * 864e5;
+  const list = vitals.filter((v) => v.type === type && new Date(v.at) >= from).sort((a, b) => a.at.localeCompare(b.at));
+  const stat = (xs) => (xs.length ? { avg: Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10, min: Math.min(...xs), max: Math.max(...xs) } : null);
+  const main = list.map((v) => Number(type === "bp" ? v.values.sys : v.values.value));
+  return {
+    list,
+    main: stat(main),
+    dia: type === "bp" ? stat(list.map((v) => Number(v.values.dia))) : null,
+    inRange: list.filter((v) => classifyVital(v) === "ok").length,
+  };
+}
+
+const RELATIONS = ["self", "mother", "father", "spouse", "grandmother", "grandfather", "child", "other"];
+export { RELATIONS };
+
+// Saved data from the single-person version becomes the first person in the family.
+export function migrate(saved) {
+  if (!saved || typeof saved !== "object") return null;
+  if (Array.isArray(saved.people)) return saved;
+  const p = saved.profile || {};
+  return {
+    v: 2,
+    settings: saved.settings || {},
+    notified: saved.notified || {},
+    activeId: "p1",
+    people: [{
+      id: "p1", name: p.name || "", relation: "self",
+      profile: { age: p.age || "", sex: p.sex || "", conditions: p.conditions || "", allergies: p.allergies || "" },
+      meds: saved.meds || [], taken: saved.taken || {}, vitals: saved.vitals || [],
+      appts: saved.appts || [], reports: saved.reports || [], chat: saved.chat || [],
+    }],
+  };
+}

@@ -2,12 +2,19 @@
 
 A health companion website for patients and families in Bangalore, in English, Kannada and Hindi.
 
-- **Today**: the day's medicines laid out like a blister pack (morning, afternoon, night). Tap a pill to mark it taken.
-- **Medicines**: enter doses the way Indian prescriptions write them (1-0-1, or 0-0-0 for SOS medicines). You can also choose which days a medicine is taken, for weekly ones like vitamin D 60000 IU. The site tracks the last 7 days and warns you when tablets are running low.
-- **Readings**: BP, sugar (fasting or after a meal), weight, pulse, SpO2 and temperature (°F or °C). Readings in the danger range show first-aid steps and the emergency numbers.
-- **Visits**: doctor appointments, with reminders and a file you can add to your phone's calendar.
-- **Ask**: an AI assistant that answers from your own medicines, readings and reports. Attach a lab report (PDF or photo) and it pulls out each value and flags the abnormal ones.
-- **Emergency**: one tap to 112 or 108. Tele-MANAS (14416) is shown for mental-health crises.
+It is built for a grown-up child looking after their parents' health, and it is designed like a family health notebook: one kraft-covered notebook per person.
+
+- **Family**: a notebook for each person (Amma, Appa, yourself). Switch between them from the chip at the top.
+- **Today**: the day's doses by morning, afternoon and night, the next dose with a "Mark all taken" button, and sticky notes for refills and visits. Taking a dose draws a green ink tick.
+- **Medicines**: enter doses the way Indian prescriptions write them (1-0-1, or 0-0-0 for SOS medicines), including weekly ones like vitamin D 60000 IU. **Scan prescription** reads a photo of a prescription and fills in the medicines for you to check before saving. A 7-day chart shows doses taken, and the site warns when tablets run low.
+- **Readings**: BP, sugar, weight, pulse, SpO2 and temperature. Charts for 7, 30 or 90 days show the healthy range, average, highest, lowest and how many readings were in range. Danger readings show first-aid steps and the emergency numbers.
+- **Ask**: an AI assistant that answers from the person's own medicines, readings and reports. You can type or speak (English, Kannada or Hindi), have replies read aloud, and attach a lab report to get each value explained and flagged.
+- **Symptom check**: a few tap-to-answer questions. Any danger sign opens the emergency numbers straight away. Otherwise the answers go to Ask for a next step.
+- **Medical ID**: blood group, allergies, conditions, medicines and emergency contact on one card to copy or print.
+- **Summary for the doctor**: a one-page printout of medicines, adherence, reading trends and reports, to take to a visit.
+- **Visits and lab reports**: appointments with reminders, and uploaded reports in plain language.
+- **Emergency**: one tap to 112 or 108, with the medical ID shown for the paramedic. Tele-MANAS (14416) is shown for mental-health crises.
+- **Works offline**: everything except the AI runs without internet, and the site installs like an app.
 
 ## Run it
 
@@ -21,7 +28,7 @@ The Ask page needs an AI. You have two options:
 
 - **Free, on this computer (the default):** install [Ollama](https://ollama.com), open it, and run `ollama pull gemma4:12b` (about 8 GB, needs 16 GB RAM). Health data never leaves the machine. Answers are weaker than Claude's, especially in Kannada, and scanned PDFs need to be uploaded as photos. Set `OLLAMA_MODEL` in `.env` to use a different model.
 - **Claude (paid, better answers):** put `ANTHROPIC_API_KEY=sk-ant-...` in `.env` (copy `.env.example`) and restart. With a key set, the server uses Claude.
-- **Google Gemini (free tier, for the online demo):** put `GEMINI_API_KEY=...` in `.env`. Google may use free-tier requests to improve its products, so the Ask page warns users to enter made-up details only. If both keys are set, Claude is used.
+- **Google Gemini (free tier, recommended):** put `GEMINI_API_KEY=...` in `.env`. Gemini also reads prescriptions and lab report photos. When the main model is overloaded (common on the free tier), Kshema retries once on `gemini-3.5-flash-lite`. Google may use free-tier requests to improve its products, so the Ask page warns users to enter made-up details only. If both keys are set, Claude is used.
 
 Everything else works without either. To try report reading, upload a file from `samples/`. These are fictional reports, including a critical kidney report and a dengue report that should both prompt "contact a doctor today".
 
@@ -31,22 +38,27 @@ By default the server only answers on this computer (127.0.0.1), so nobody else 
 
 | Part | File | Notes |
 |---|---|---|
-| Server | `server.js` | Node's built-in `http`, no framework. Serves `public/`, plus `POST /api/chat` (streamed reply) and `POST /api/report` (reads a report and returns its values as JSON). |
+| Server | `server.js`, `api/index.js` | Node's built-in `http`, no framework; `api/index.js` runs the same handler as a Vercel function. Serves `public/`, plus `POST /api/chat` (streamed reply), `POST /api/report` (reads a report and returns its values as JSON) and `POST /api/prescription` (reads a prescription into a medicine list). |
 | AI | `lib/prompts.js` | One system prompt shared by both AIs. It sets the rules: no diagnosis, no dose changes, one triage level per reply. Claude Opus 5.5 also uses the server-side refusal fallback. |
 | Local AI | `lib/local-ai.js` | Ollama's `/api/chat`, streamed. Report extraction uses a JSON schema, and PDFs are converted to text with pdf.js. |
 | Safety | `lib/redflags.js` | Fixed keyword rules in English, Kannada, Hindi and romanised Hindi/Kannada, ignoring simple English negations ("no chest pain"). They run before the AI is called, so the emergency card appears even if the AI fails. |
-| Page | `public/app.js`, `public/i18n.js` | Plain JavaScript modules with no build step. Data is stored in the browser's `localStorage` and never on the server. |
+| Page | `public/app.js`, `public/ui.js`, `public/i18n.js`, `public/strings-extra.js` | Plain JavaScript modules with no build step. Data is stored in the browser's `localStorage` and never on the server. |
+| Offline | `public/sw.js`, `public/manifest.webmanifest` | A service worker caches the app so it opens without internet. Fonts are self-hosted in `public/fonts`. |
+| Design | `DESIGN.md`, `PRODUCT.md` | The design system (colours, type, layout) and who the product is for. |
 | Health logic | `public/logic.js` | Pure functions for reading ranges, adherence, stock and reminders. Tested in `test/`. |
 
-## Put it online (Render + Gemini)
+## Put it online (Vercel + Gemini)
 
-`render.yaml` describes the service, so Render can set it up from this repo:
+The pages are plain files and the AI routes run as one Vercel function (`api/index.js`, which reuses `server.js`). `vercel.json` sets this up.
 
 1. Get a free Gemini API key at [Google AI Studio](https://aistudio.google.com/apikey).
-2. On [render.com](https://render.com), sign in with GitHub, choose **New → Blueprint**, and pick this repo.
-3. When Render asks for `GEMINI_API_KEY`, paste the key. It's stored on Render, never in the repo.
+2. On [vercel.com](https://vercel.com), sign up with GitHub (the free Hobby plan needs no card), choose **Add New → Project**, and import this repo. Leave the build settings as they are.
+3. Before deploying, open **Environment Variables** and add `GEMINI_API_KEY` with your key. It's stored on Vercel, never in the repo.
+4. Click **Deploy**. Every push to `main` redeploys.
 
-Render's free plan sleeps after about 15 minutes without visitors, so the first visit after that takes up to a minute. To keep a public link from using up the free quota, each visitor gets 20 AI requests per 10 minutes and the whole site 300 per hour.
+Limits: uploads must be under about 4 MB, which is Vercel's request limit (photos are shrunk in the browser first). Each visitor gets 20 AI requests per 10 minutes, and the whole site 300 per hour; the counts are kept per running function, so they are approximate on Vercel.
+
+`render.yaml` is kept as an alternative for Render, which runs `server.js` as is but may ask for card verification.
 
 ## Clinical safety design
 
@@ -71,13 +83,15 @@ Thresholds and prompts are general adult guidance. They need sign-off from a cli
 
 ## Testing
 
-`npm test` runs 17 test groups (Node's built-in test runner, no extra dependencies):
+`npm test` runs 21 test groups (Node's built-in test runner, no extra dependencies):
 - reading ranges, first-aid choice and °C conversion
 - weekly medicines, adherence, stock and reminders
 - red flags in each language, including negations and words that only look similar ("accidentally", "benefits")
 - report range checks
+- reading trends (average, range, in-range count) and moving old single-person data into the family format
 - the server's cleaning of chat history, which is the trust boundary between the browser and the AI
-- the Gemini connection (against fake Gemini responses, since the real API needs a key) and the rate limit
+- only the newest question is screened for red flags, so an earlier unanswered one doesn't raise a second alarm
+- the Gemini connection (against fake Gemini responses, since the real API needs a key), the fallback to a lighter model when Gemini is overloaded, and the rate limit
 
 I tested the pages by hand in the browser at phone and desktop sizes, in light and dark mode, in all three languages, and with a script that checks text contrast.
 
@@ -96,6 +110,7 @@ Health records stay in the patient's browser. "Download my data" and "Restore fr
 
 ## Known limits (next steps)
 
+- Voice input depends on the browser's speech recognition (Chrome and Edge; not Firefox).
 - Reminders fire only while a Kshema tab is open. The mobile app should use native notifications.
 - No accounts and no sync between devices yet. Data lives in one browser.
 - Red-flag keywords catch common phrasings, not every one. The AI prompt is the second layer of protection.

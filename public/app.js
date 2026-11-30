@@ -1,34 +1,54 @@
-import { LOCALES, STRINGS } from "./i18n.js";
+import { STRINGS } from "./i18n.js";
+import "./strings-extra.js";
 import {
-  SLOTS, VITALS, addDays, adherence, adviceKey, classifyVital, dueReminders, formatVital, isActiveOn, isOngoing, perDay,
-  rangeFlag, stockDays, toFahrenheit, todayKey,
+  RELATIONS, SLOTS, VITALS, addDays, adherence, adviceKey, classifyVital, dueReminders, formatVital, isActiveOn,
+  isOngoing, migrate, perDay, rangeFlag, stockDays, toFahrenheit, todayKey, trend,
 } from "./logic.js";
+import {
+  $, ago, chips, confirmDialog, download, empty, errText, esc, field, fmtDate, fmtNum, fmtTime, fmtWhen, icon, inkTick,
+  loc, md, options, postJson, setLang, shrinkImage, t, toBase64, toast, uid, weekday,
+} from "./ui.js";
 
-// ---------- state (stored only in this browser) ----------
+// ---------- state: one notebook per family member, stored only in this browser ----------
 
 const KEY = "kshema.v1";
-// Pill colours tell medicines apart; kept away from the neem green used for actions.
 const PILL_COLORS = ["#2A7FA8", "#D08A1E", "#C2416B", "#7C5BD6", "#8A6A3B", "#3F8F6B"];
 const REPORT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+const BLOOD = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
-const blank = () => ({
-  profile: { name: "", age: "", sex: "", conditions: "", allergies: "" },
-  meds: [], taken: {}, vitals: [], appts: [], reports: [], chat: [], notified: {},
-  settings: { lang: "en", theme: "system", consent: false, slotTimes: { morning: "08:00", afternoon: "14:00", night: "21:00" } },
+const blankPerson = (name = "", relation = "self") => ({
+  id: uid(), name, relation,
+  profile: { age: "", sex: "", blood: "", conditions: "", allergies: "", emergencyName: "", emergencyPhone: "", doctorName: "", doctorPhone: "" },
+  meds: [], taken: {}, vitals: [], appts: [], reports: [], chat: [],
 });
 
-// Fill in anything missing from saved (or restored) data so older versions still load.
-function normalize(s) {
-  const b = blank();
+const blank = () => {
+  const p = blankPerson();
   return {
-    ...b, ...s,
+    v: 2, notified: {}, activeId: p.id, people: [p],
+    settings: { lang: "en", theme: "system", textSize: "normal", consent: false, slotTimes: { morning: "08:00", afternoon: "14:00", night: "21:00" } },
+  };
+};
+
+// Fill anything missing so older saves and restored files still load.
+function normalize(saved) {
+  const b = blank();
+  const s = migrate(saved) || b;
+  const people = (s.people?.length ? s.people : b.people).map((p) => {
+    const d = blankPerson();
+    return { ...d, ...p, profile: { ...d.profile, ...p.profile } };
+  });
+  return {
+    ...b, ...s, people,
+    activeId: people.some((p) => p.id === s.activeId) ? s.activeId : people[0].id,
     settings: { ...b.settings, ...s.settings, slotTimes: { ...b.settings.slotTimes, ...s.settings?.slotTimes } },
+    notified: s.notified || {},
   };
 }
 
 function load() {
   try {
-    return normalize(JSON.parse(localStorage.getItem(KEY)) || {});
+    return normalize(JSON.parse(localStorage.getItem(KEY)));
   } catch {
     return blank();
   }
@@ -36,7 +56,13 @@ function load() {
 
 let state = load();
 let busy = false;
-let aiProvider = "local"; // claude | gemini | local, from /api/info
+let aiProvider = "local";
+let view = "today";
+let range = 30; // readings chart window, days
+let justTicked = ""; // the dose whose tick should draw in on the next render
+
+const person = () => state.people.find((p) => p.id === state.activeId) ?? state.people[0];
+const nameOf = (p) => p.name || t(`rel_${p.relation}`);
 
 function save() {
   try {
@@ -48,222 +74,163 @@ function save() {
 
 function prune() {
   const oldest = addDays(todayKey(), -90);
-  for (const k of Object.keys(state.taken)) if (k < oldest) delete state.taken[k];
+  for (const p of state.people) for (const k of Object.keys(p.taken)) if (k < oldest) delete p.taken[k];
   for (const [k, at] of Object.entries(state.notified)) if (Date.now() - at > 3 * 864e5) delete state.notified[k];
 }
 
-// ---------- helpers ----------
-
-const $ = (s) => document.querySelector(s);
-const uid = () => crypto.randomUUID?.() ?? `${Date.now()}${Math.random().toString(16).slice(2)}`;
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const t = (k, vars = {}) =>
-  (STRINGS[state.settings.lang]?.[k] ?? STRINGS.en[k] ?? k).replace(/\{(\w+)\}/g, (_, v) => vars[v] ?? "");
-const loc = () => LOCALES[state.settings.lang];
-const fmtDate = (key, opts = { day: "numeric", month: "short" }) => new Date(`${key}T00:00`).toLocaleDateString(loc(), opts);
-const fmtTime = (hhmm) => new Date(`2000-01-01T${hhmm}`).toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" });
-const fmtWhen = (iso) => new Date(iso).toLocaleString(loc(), { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-// 2026-11-22 is a Sunday, so day 0..6 maps to Sunday..Saturday in the user's language.
-const weekday = (d, weekday = "short") =>
-  new Date(2026, 10, 22 + d).toLocaleDateString(loc(), { weekday });
-const fmtNum =(n) => (Number(n) === 0.5 ? "½" : String(Number(n) % 1 === 0.5 ? `${Math.floor(n)}½` : Number(n)));
-const empty = (v) => v === "" || v == null;
-const upsert = (list, item) => {
-  const i = list.findIndex((x) => x.id === item.id);
-  i >= 0 ? (list[i] = item) : list.push(item);
-};
-
-const ICONS = {
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
-  pill: '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>',
-  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
-  calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
-  chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
-  user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
-  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
-  plus: '<path d="M5 12h14M12 5v14"/>',
-  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
-  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
-  trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
-  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
-  file: '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
-};
-const icon = (name, size = 20) =>
-  `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
-
-let fieldSeq = 0;
-// Wraps a control with a linked label and optional hint.
-function field(label, control, hint = "") {
-  const id = `f${++fieldSeq}`;
-  const ctl = control.replace(/^<(\w+)/, `<$1 id="${id}"${hint ? ` aria-describedby="${id}h"` : ""}`);
-  return `<div class="field"><label for="${id}">${esc(label)}</label>${ctl}${hint ? `<p class="hint" id="${id}h">${esc(hint)}</p>` : ""}</div>`;
-}
-const options = (pairs, current) =>
-  pairs.map(([v, label]) => `<option value="${esc(v)}"${String(v) === String(current) ? " selected" : ""}>${esc(label)}</option>`).join("");
-
-function toast(msg) {
-  const el = $("#toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => el.classList.remove("show"), 3200);
-}
-
-function download(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  Object.assign(document.createElement("a"), { href: url, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// Minimal, safe markdown for assistant replies: paragraphs, lists, bold.
-function md(src) {
-  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  const out = [];
-  let list = null;
-  for (const raw of src.split("\n")) {
-    const line = raw.trim();
-    const li = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)/);
-    if (li) {
-      const tag = /^\d/.test(line) ? "ol" : "ul";
-      if (list !== tag) {
-        if (list) out.push(`</${list}>`);
-        out.push(`<${tag}>`);
-        list = tag;
-      }
-      out.push(`<li>${inline(li[1])}</li>`);
-      continue;
-    }
-    if (list) out.push(`</${list}>`);
-    list = null;
-    if (!line) continue;
-    const h = line.match(/^#{1,4}\s+(.*)/);
-    out.push(h ? `<p><strong>${inline(h[1])}</strong></p>` : `<p>${inline(line)}</p>`);
-  }
-  if (list) out.push(`</${list}>`);
-  return out.join("");
-}
-
-// ---------- views ----------
-
-const NAV = [
-  ["today", "sun", "navToday"],
-  ["meds", "pill", "navMeds"],
-  ["vitals", "activity", "navVitals"],
-  ["visits", "calendar", "navVisits"],
-  ["ask", "chat", "navAsk"],
-];
-const VIEWS = { today: viewToday, meds: viewMeds, vitals: viewVitals, visits: viewVisits, ask: viewAsk, me: viewMe };
-let view = "today";
-
+const upcomingAppts = (p) =>
+  p.appts.filter((a) => new Date(`${a.date}T${a.time}`) > new Date()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+const latestVitals = (p) =>
+  Object.keys(VITALS).map((type) => p.vitals.filter((v) => v.type === type).sort((a, b) => a.at.localeCompare(b.at)).at(-1)).filter(Boolean);
 const doseLine = (m, s) =>
   [t("tablets", { n: fmtNum(m.pattern[s]) }), m.strength, m.food !== "anytime" && t(m.food)].filter(Boolean).join(", ");
+const FLAG_MARK = { high: "↑", low: "↓", abnormal: "!" };
 
-const upcomingAppts = () =>
-  state.appts.filter((a) => new Date(`${a.date}T${a.time}`) > new Date()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+// ---------- shared pieces ----------
 
-const latestVitals = () =>
-  Object.keys(VITALS)
-    .map((type) => state.vitals.filter((v) => v.type === type).sort((a, b) => a.at.localeCompare(b.at)).at(-1))
-    .filter(Boolean);
+const pageHead = (title, actions = "", sub = "") =>
+  `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div>${actions ? `<div class="head-actions">${actions}</div>` : ""}</div>`;
+const backLink = (to = "more") =>
+  `<a class="back" href="#${to}">${icon("back", 18)}${esc(t(to === "more" ? "navMore" : "navAsk"))}</a>`;
+const emptyState = (text, action = "") => `<div class="empty"><p>${esc(text)}</p>${action}</div>`;
+const levelBadge = (v) => {
+  const lvl = classifyVital(v);
+  return `<span class="badge lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span>`;
+};
+
+// A person's notebook cover: kraft card with a white name label, as on a school notebook.
+const cover = (p, size = "") =>
+  `<span class="cover ${size}" style="--cover:${esc(p.color || "#B98A5C")}" aria-hidden="true"><span class="cover-label">${esc(nameOf(p).slice(0, 14))}</span></span>`;
+
+function callLinks(mental) {
+  return `<ul class="calls">
+    <li><a class="call primary" href="tel:112">${icon("phone")}${esc(t("call112"))}</a></li>
+    <li><a class="call" href="tel:108">${icon("phone")}${esc(t("call108"))}</a></li>
+    ${mental ? `<li><a class="call" href="tel:14416">${icon("phone")}${esc(t("call14416"))}</a></li>` : ""}
+  </ul>`;
+}
+
+// ---------- Today ----------
+
+function nextSlot(p, key) {
+  const now = new Date();
+  const active = p.meds.filter((m) => isActiveOn(m, key));
+  for (const [s, slot] of SLOTS.entries()) {
+    const due = active.filter((m) => Number(m.pattern[s]) > 0 && !p.taken[key]?.[`${m.id}:${slot}`]);
+    if (due.length) return { slot, s, due, late: now - new Date(`${key}T${state.settings.slotTimes[slot]}`) > 3600e3 };
+  }
+  return null;
+}
+
+function alertsFor(p, key) {
+  const notes = [];
+  for (const v of latestVitals(p)) {
+    const k = adviceKey(v);
+    if (k && Date.now() - new Date(v.at) < 864e5) notes.push(`<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p></div>`);
+  }
+  const refills = p.meds.filter((m) => isOngoing(m, key)).map((m) => [m, stockDays(m)]).filter(([, d]) => d !== null && d <= 5);
+  if (refills.length) notes.push(`<div class="note">${icon("pill", 18)}<p><strong>${esc(t("refillSoon"))}</strong> ${refills.map(([m, d]) => esc(`${m.name}: ${t("daysLeft", { n: d })}`)).join("; ")}</p></div>`);
+  const next = upcomingAppts(p)[0];
+  if (next && new Date(`${next.date}T${next.time}`) - Date.now() < 2 * 864e5) {
+    notes.push(`<a class="note" href="#visits">${icon("calendar", 18)}<p><strong>${esc(next.doctor)}</strong> ${esc(fmtDate(next.date, { weekday: "long" }))}, ${esc(fmtTime(next.time))}</p></a>`);
+  }
+  return notes.join("");
+}
 
 function viewToday() {
+  const p = person();
   const key = todayKey();
   const h = new Date().getHours();
-  const greet = t(h < 12 ? "goodMorning" : h < 17 ? "goodAfternoon" : "goodEvening");
-  const name = state.profile.name ? `, ${esc(state.profile.name)}` : "";
-  const active = state.meds.filter((m) => isActiveOn(m, key));
+  const active = p.meds.filter((m) => isActiveOn(m, key));
   let due = 0;
   let done = 0;
-
-  const cols = SLOTS.map((slot, s) => {
-    const items = active
-      .filter((m) => Number(m.pattern[s]) > 0)
-      .map((m) => {
-        const taken = !!state.taken[key]?.[`${m.id}:${slot}`];
-        due++;
-        if (taken) done++;
-        return `<li><button type="button" class="dose${taken ? " is-taken" : ""}" data-action="toggle-dose" data-id="${m.id}" data-slot="${slot}" aria-pressed="${taken}" aria-label="${esc(t("markTaken", { name: m.name, slot: t(slot) }))}">
-          <span class="dome" style="--pill:${esc(m.color)}"><span class="capsule"></span>${icon("check", 18)}</span>
-          <span class="dose-text"><span class="dose-name">${esc(m.name)}</span><span class="dose-meta">${esc(doseLine(m, s))}</span></span>
-        </button></li>`;
-      })
-      .join("");
-    return `<div class="pocket-col">
-      <h3>${esc(t(slot))} <time>${fmtTime(state.settings.slotTimes[slot])}</time></h3>
-      ${items ? `<ul>${items}</ul>` : `<p class="pocket-empty">${esc(t("nothingDue"))}</p>`}
-    </div>`;
+  const slots = SLOTS.map((slot, s) => {
+    const rows = active.filter((m) => Number(m.pattern[s]) > 0).map((m) => {
+      const k = `${m.id}:${slot}`;
+      const at = p.taken[key]?.[k];
+      due++;
+      if (at) done++;
+      return `<li><button type="button" class="dose${at ? " is-taken" : ""}" data-action="toggle-dose" data-id="${m.id}" data-slot="${slot}" aria-pressed="${!!at}"
+        aria-label="${esc(`${m.name}, ${t(slot)}. ${at ? t("takenAt") : t("markTaken2")}`)}">
+        <span class="box" style="--pill:${esc(m.color)}">${at ? inkTick(justTicked === k) : ""}</span>
+        <span class="dose-text"><span class="dose-name">${esc(m.name)}</span><span class="dose-meta">${esc(doseLine(m, s))}</span></span>
+        <span class="dose-when">${at ? esc(new Date(at).toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" })) : ""}</span>
+      </button></li>`;
+    }).join("");
+    return rows
+      ? `<section class="slot" aria-labelledby="slot-${slot}"><h3 id="slot-${slot}">${esc(t(slot))} <span>${esc(fmtTime(state.settings.slotTimes[slot]))}</span></h3><ul>${rows}</ul></section>`
+      : "";
   }).join("");
+  justTicked = "";
 
-  const blister = active.length
-    ? `<div class="foil">${cols}</div>
-       <p class="progress"><span class="meter" style="--f:${due ? done / due : 0}"></span>${esc(t("dosesTaken", { done, due }))}</p>`
-    : `<div class="foil foil-empty"><p>${esc(t("noMedsYet"))}</p><button class="btn" data-action="open-med">${icon("plus")}${esc(t("addMed"))}</button></div>`;
+  const next = nextSlot(p, key);
+  const nextBlock = !active.length
+    ? `<div class="next empty-next"><p>${esc(t("noMedsYet"))}</p><a class="btn" href="#meds">${icon("plus")}${esc(t("addMed"))}</a></div>`
+    : next
+      ? `<div class="next${next.late ? " late" : ""}">
+          <p class="next-when">${esc(next.late ? t("overdueSlot", { slot: t(next.slot) }) : t("nextSlot", { slot: t(next.slot), time: fmtTime(state.settings.slotTimes[next.slot]) }))}</p>
+          <p class="next-meds">${next.due.map((m) => esc(`${m.name} ${m.strength}`.trim())).join(", ")}</p>
+          <button class="btn big" data-action="take-slot" data-slot="${next.slot}">${icon("check")}${esc(t("markAllTaken"))}</button>
+        </div>`
+      : `<div class="next all-done">${inkTick()}<p>${esc(t("allDone"))}</p></div>`;
 
-  const next = upcomingAppts()[0];
-  const latest = latestVitals();
-  const refills = state.meds.filter((m) => isOngoing(m, key)).map((m) => [m, stockDays(m)]).filter(([, d]) => d !== null && d <= 5);
-
+  const latest = latestVitals(p);
   return `
-  <div class="greet"><h1>${esc(greet)}${name}</h1>
-    <p>${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))}</p></div>
-  <div class="today-grid">
-    <section class="blister" aria-labelledby="today-meds">
-      <h2 id="today-meds">${esc(t("todayMeds"))}</h2>
-      ${blister}
-    </section>
-    <div class="side">
-      ${refills.length ? `<section class="panel warn"><h2>${esc(t("refillSoon"))}</h2><ul class="plain">${refills
-        .map(([m, d]) => `<li><strong>${esc(m.name)}</strong> ${esc(t("daysLeft", { n: d }))}</li>`).join("")}</ul></section>` : ""}
-      <section class="panel"><h2>${esc(t("nextVisit"))}</h2>${next ? visitCard(next, true) : `<p class="quiet">${esc(t("noVisits"))}</p>`}</section>
-      <section class="panel"><h2>${esc(t("latestReadings"))}</h2>${latest.length
-        ? `<ul class="mini-vitals">${latest.map((v) => {
-            const lvl = classifyVital(v);
-            return `<li><span>${esc(t(v.type))}, ${esc(fmtWhen(v.at))}</span><strong>${esc(formatVital(v))}</strong> <small>${VITALS[v.type].unit}</small><span class="badge lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span></li>`;
-          }).join("")}</ul>`
-        : `<p class="quiet">${esc(t("noReadings"))}</p>`}</section>
-      ${reminderCard()}
+  <div class="today">
+    <div class="day-head">
+      <p class="date">${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))}</p>
+      <h1>${esc(t(h < 12 ? "goodMorning" : h < 17 ? "goodAfternoon" : "goodEvening"))}</h1>
+      <p class="sub">${esc(t("todayFor", { name: nameOf(p) }))}</p>
+    </div>
+    <div class="today-grid">
+      <div class="today-main">
+        ${alertsFor(p, key)}
+        ${nextBlock}
+        ${due ? `<div class="progress"><span class="meter"><span style="--f:${done / due}"></span></span><span>${esc(t("dosesTaken", { done, due }))}</span></div>` : ""}
+        ${slots ? `<div class="slots">${slots}</div>` : ""}
+      </div>
+      <aside class="today-side">
+        <nav class="quick" aria-label="${esc(t("quickActions"))}">
+          <button class="quick-btn" data-action="open-vital">${icon("activity")}<span>${esc(t("logReading"))}</span></button>
+          <a class="quick-btn" href="#check">${icon("stetho")}<span>${esc(t("notWell"))}</span></a>
+          <a class="quick-btn" href="#id">${icon("id")}<span>${esc(t("medicalId"))}</span></a>
+        </nav>
+        <section class="card">
+          <h2>${esc(t("latestReadings"))}</h2>
+          ${latest.length ? `<ul class="mini-vitals">${latest.map((v) => `<li><span class="mv-type">${esc(t(v.type))}</span>
+            <span class="mv-val"><strong>${esc(formatVital(v))}</strong> ${VITALS[v.type].unit}</span>${levelBadge(v)}
+            <span class="mv-when">${esc(ago(v.at))}</span></li>`).join("")}</ul>`
+            : `<p class="quiet">${esc(t("noReadings"))}</p>`}
+        </section>
+        ${reminderCard()}
+      </aside>
     </div>
   </div>`;
 }
 
 function reminderCard() {
   if (!("Notification" in window)) return "";
-  if (Notification.permission === "granted") return `<p class="quiet note">${icon("bell", 16)} ${esc(t("remindersOn"))}</p>`;
-  if (Notification.permission === "denied") return `<p class="quiet note">${esc(t("remindersBlocked"))}</p>`;
-  return `<section class="panel tint"><p>${esc(t("remindersHint"))}</p>
-    <button class="btn ghost" data-action="enable-reminders">${icon("bell")}${esc(t("enableReminders"))}</button></section>`;
+  if (Notification.permission === "granted") return `<p class="quiet small">${icon("bell", 16)} ${esc(t("remindersOn"))}</p>`;
+  if (Notification.permission === "denied") return "";
+  return `<section class="card soft"><p>${esc(t("remindersHint"))}</p>
+    <button class="btn quiet" data-action="enable-reminders">${icon("bell")}${esc(t("enableReminders"))}</button></section>`;
 }
 
-function viewMeds() {
-  const key = todayKey();
-  const days = adherence(state.meds, state.taken, key, 7);
-  const week = days.some((d) => d.due)
-    ? `<section class="panel"><h2>${esc(t("last7"))}</h2><ol class="week">${days.map((d) => `
-        <li aria-label="${esc(t("adherenceDay", { date: fmtDate(d.key, { weekday: "long", day: "numeric" }), done: d.done, due: d.due }))}">
-          <span class="bar${d.due ? "" : " none"}"><span style="--f:${d.due ? d.done / d.due : 0}"></span></span>
-          <span aria-hidden="true">${esc(fmtDate(d.key, { weekday: "narrow" }))}</span></li>`).join("")}</ol></section>`
-    : "";
-  const list = state.meds.map((m) => medRow(m, key)).join("") || `<p class="empty">${esc(t("noMeds"))}</p>`;
-  return `<div class="page-head"><h1>${esc(t("navMeds"))}</h1>
-      <button class="btn" data-action="open-med">${icon("plus")}${esc(t("addMed"))}</button></div>
-    ${week}<div class="list">${list}</div>`;
-}
+// ---------- Medicines ----------
 
 function medRow(m, key) {
   const days = stockDays(m);
   const ended = m.end && m.end < key;
   const label = SLOTS.map((s, i) => `${t(s)} ${m.pattern[i]}`).join(", ");
-  return `<article class="med${ended ? " ended" : ""}" style="--pill:${esc(m.color)}">
-    ${perDay(m) ? `<p class="dosage" aria-label="${esc(label)}">${m.pattern
-      .map((n) => `<span${Number(n) ? "" : ' class="zero"'}>${fmtNum(n)}</span>`)
-      .join('<span class="dash" aria-hidden="true">-</span>')}</p>` : `<p class="sos-tag">${esc(t("asNeeded"))}</p>`}
+  return `<article class="med${ended ? " ended" : ""}">
+    <span class="med-dot" style="--pill:${esc(m.color)}" aria-hidden="true"></span>
     <div class="med-body">
       <h3>${esc(m.name)} ${m.strength ? `<small>${esc(m.strength)}</small>` : ""}</h3>
-      <p>${esc(m.food === "anytime" ? t("anytime") : t(m.food))}. ${esc(m.days?.length ? m.days.map((d) => weekday(d)).join(", ") : t("everyDay"))}. ${esc(m.end ? t("until", { date: fmtDate(m.end) }) : t("ongoing"))}</p>
+      ${perDay(m)
+        ? `<p class="dosage" aria-label="${esc(label)}">${m.pattern.map((n) => `<span${Number(n) ? "" : ' class="zero"'}>${fmtNum(n)}</span>`).join('<span class="dash" aria-hidden="true">-</span>')}</p>`
+        : `<p class="sos-tag">${esc(t("asNeeded"))}</p>`}
+      <p class="quiet">${esc([m.food === "anytime" ? t("anytime") : t(m.food), m.days?.length ? m.days.map((d) => weekday(d)).join(", ") : t("everyDay"),
+        m.end ? t("until", { date: fmtDate(m.end) }) : t("ongoing")].join(". "))}</p>
       ${days !== null ? `<p class="${days <= 5 ? "warn-text" : "quiet"}">${esc(t("daysLeft", { n: days }))}</p>` : ""}
       ${m.notes ? `<p class="quiet">${esc(m.notes)}</p>` : ""}
     </div>
@@ -274,103 +241,118 @@ function medRow(m, key) {
   </article>`;
 }
 
-function spark(list) {
-  if (list.length < 2) return "";
-  const ys = list.map((v) => Number(v.type === "bp" ? v.values.sys : v.values.value));
-  const min = Math.min(...ys);
-  const span = Math.max(...ys) - min || 1;
-  const pts = ys.map((y, i) => `${((i / (ys.length - 1)) * 116 + 2).toFixed(1)},${(30 - ((y - min) / span) * 26).toFixed(1)}`);
-  return `<svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.join(" ")}"/></svg>`;
+function viewMeds() {
+  const p = person();
+  const key = todayKey();
+  const days = adherence(p.meds, p.taken, key, 7);
+  const tot = days.reduce((a, d) => [a[0] + d.done, a[1] + d.due], [0, 0]);
+  const week = tot[1]
+    ? `<section class="card"><div class="card-head"><h2>${esc(t("last7"))}</h2><p class="quiet">${esc(t("takenOf", { done: tot[0], due: tot[1] }))}</p></div>
+        <ol class="week">${days.map((d) => `<li aria-label="${esc(t("adherenceDay", { date: fmtDate(d.key, { weekday: "long", day: "numeric" }), done: d.done, due: d.due }))}">
+          <span class="bar${d.due ? "" : " none"}"><span style="--f:${d.due ? d.done / d.due : 0}"></span></span>
+          <span aria-hidden="true">${esc(fmtDate(d.key, { weekday: "narrow" }))}</span></li>`).join("")}</ol></section>`
+    : "";
+  return `${pageHead(t("navMeds"), `
+      <label class="btn quiet">${icon("camera")}${esc(t("scanRx"))}<input type="file" class="sr-only" id="rx-file" accept="image/*,application/pdf"></label>
+      <button class="btn" data-action="open-med">${icon("plus")}${esc(t("addMed"))}</button>`, esc(t("forName", { name: nameOf(p) })))}
+    ${week}
+    <div class="list">${p.meds.map((m) => medRow(m, key)).join("") || emptyState(t("noMedsYet"))}</div>`;
 }
 
-function viewVitals() {
-  const latest = latestVitals();
-  const alerts = latest
-    .filter((v) => Date.now() - new Date(v.at) < 864e5) // an old reading shouldn't keep raising alarms
-    .map((v) => [v, adviceKey(v)])
-    .filter(([, k]) => k);
-  const cards = Object.keys(VITALS).map((type) => {
-    const list = state.vitals.filter((v) => v.type === type).sort((a, b) => a.at.localeCompare(b.at));
-    const last = list.at(-1);
-    if (!last) {
-      return `<button class="vital-card add" data-action="open-vital" data-type="${type}">
-        <span class="vital-name">${esc(t(type))}</span><span class="vital-add">${icon("plus", 18)}${esc(t("logReading"))}</span></button>`;
-    }
-    const lvl = classifyVital(last);
-    return `<article class="vital-card lvl-${lvl}">
-      <header><h2>${esc(t(type))}</h2><span class="badge lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span></header>
-      <p class="vital-value"><strong>${esc(formatVital(last))}</strong> <span>${VITALS[type].unit}</span></p>
-      <p class="quiet">${esc(fmtWhen(last.at))}${last.context ? `, ${esc(t(last.context))}` : ""}</p>
-      ${spark(list.slice(-12))}
-      <button class="link-btn" data-action="open-vital" data-type="${type}">${icon("plus", 16)}${esc(t("logReading"))}</button>
-    </article>`;
+// ---------- Readings and trend charts ----------
+
+const BANDS = { bp: [90, 130], sugar: [70, 140], pulse: [50, 100], spo2: [95, 100], temp: [97, 100.4] };
+
+// One SVG line chart per reading type; BP draws upper and lower as two series.
+function chart(tr, type) {
+  const pts = tr.list;
+  if (pts.length < 2) return `<p class="quiet small">${esc(t("needTwo"))}</p>`;
+  const W = 640, H = 220, L = 44, R = 16, T = 14, B = 30;
+  const series = type === "bp"
+    ? [["sys", "s-1", t("systolicShort")], ["dia", "s-2", t("diastolicShort")]]
+    : [["value", "s-1", t(type)]];
+  const ys = pts.flatMap((v) => series.map(([f]) => Number(v.values[f])));
+  const band = BANDS[type];
+  let lo = Math.min(...ys, ...(band ? [band[0]] : []));
+  let hi = Math.max(...ys, ...(band ? [band[1]] : []));
+  const pad = (hi - lo || 10) * 0.12;
+  lo -= pad;
+  hi += pad;
+  const t0 = new Date(pts[0].at).getTime();
+  const t1 = new Date(pts.at(-1).at).getTime();
+  const x = (v) => L + ((new Date(v.at) - t0) / (t1 - t0 || 1)) * (W - L - R);
+  const y = (n) => T + (1 - (n - lo) / (hi - lo)) * (H - T - B);
+  const ticks = [lo + pad, (lo + hi) / 2, hi - pad].map((n) => Math.round(n));
+  const lines = series.map(([f, cls, name]) => {
+    const d = pts.map((v, i) => `${i ? "L" : "M"}${x(v).toFixed(1)} ${y(Number(v.values[f])).toFixed(1)}`).join(" ");
+    const dots = pts.map((v) => `<circle class="${cls}" cx="${x(v).toFixed(1)}" cy="${y(Number(v.values[f])).toFixed(1)}" r="4.5"><title>${esc(`${name}: ${v.values[f]} ${VITALS[type].unit}, ${fmtWhen(v.at)}`)}</title></circle>`).join("");
+    return `<path class="line ${cls}" d="${d}"/>${dots}`;
   }).join("");
-  const recent = [...state.vitals].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 20);
-  return `<div class="page-head"><h1>${esc(t("navVitals"))}</h1>
-      <button class="btn" data-action="open-vital">${icon("plus")}${esc(t("logReading"))}</button></div>
-    ${alerts.map(([v, k]) => `<div class="alert" role="alert">${icon("phone")}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p><a class="btn danger" href="tel:108">108</a></div>`).join("")}
-    <div class="vital-grid">${cards}</div>
-    ${recent.length ? `<section class="panel"><h2>${esc(t("recent"))}</h2><ul class="readings">${recent.map((v) => {
-      const lvl = classifyVital(v);
-      return `<li><span class="r-type">${esc(t(v.type))}</span>
-        <span class="r-val"><strong>${esc(formatVital(v))}</strong> ${VITALS[v.type].unit}</span>
-        <span class="badge lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span>
-        <span class="quiet">${esc(fmtWhen(v.at))}</span>
-        <button class="icon-btn" data-action="del-vital" data-id="${v.id}" aria-label="${esc(t("delete"))}">${icon("trash", 16)}</button></li>`;
-    }).join("")}</ul></section>` : ""}`;
+  const legend = [
+    ...(series.length > 1 ? series.map(([, cls, name]) => `<span><i class="${cls}"></i>${esc(name)}</span>`) : []),
+    ...(band ? [`<span><i class="band-key"></i>${esc(t("normalBand"))}</span>`] : []),
+  ].join("");
+  return `<figure class="chart">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("chartLabel", { type: t(type), n: pts.length, days: range }))}">
+      ${band ? `<rect class="band" x="${L}" y="${y(band[1]).toFixed(1)}" width="${W - L - R}" height="${(y(band[0]) - y(band[1])).toFixed(1)}"/>` : ""}
+      ${ticks.map((n) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(n).toFixed(1)}" y2="${y(n).toFixed(1)}"/><text class="tick" x="${L - 8}" y="${(y(n) + 4).toFixed(1)}" text-anchor="end">${n}</text>`).join("")}
+      <text class="tick" x="${L}" y="${H - 8}">${esc(fmtDate(todayKey(new Date(pts[0].at))))}</text>
+      <text class="tick" x="${W - R}" y="${H - 8}" text-anchor="end">${esc(fmtDate(todayKey(new Date(pts.at(-1).at))))}</text>
+      ${lines}
+    </svg>
+    ${legend ? `<figcaption class="legend">${legend}</figcaption>` : ""}
+  </figure>`;
 }
 
-function visitCard(a, compact = false) {
-  const d = new Date(`${a.date}T00:00`);
-  return `<article class="visit${compact ? " compact" : ""}">
-    <p class="cal" aria-hidden="true"><span>${esc(d.toLocaleDateString(loc(), { month: "short" }))}</span><strong>${d.getDate()}</strong></p>
-    <div class="visit-body">
-      <h3>${esc(a.doctor)}${a.specialty ? ` <small>${esc(a.specialty)}</small>` : ""}</h3>
-      <p>${esc(fmtDate(a.date, { weekday: "long", day: "numeric", month: "long" }))}, ${esc(fmtTime(a.time))}</p>
-      ${a.clinic ? `<p class="quiet">${esc(a.clinic)}</p>` : ""}
-      ${a.notes && !compact ? `<p class="notes">${esc(a.notes)}</p>` : ""}
-    </div>
-    ${compact ? "" : `<div class="row-actions">
-      <button class="icon-btn" data-action="ics" data-id="${a.id}" aria-label="${esc(t("addToCalendar"))}" title="${esc(t("addToCalendar"))}">${icon("download", 18)}</button>
-      <button class="icon-btn" data-action="open-visit" data-id="${a.id}" aria-label="${esc(t("edit"))}">${icon("pencil", 18)}</button>
-      <button class="icon-btn" data-action="del-visit" data-id="${a.id}" aria-label="${esc(t("delete"))}">${icon("trash", 18)}</button></div>`}
-  </article>`;
+function statRow(tr, type) {
+  if (!tr.main) return "";
+  const val = (k) => (type === "bp" ? `${Math.round(tr.main[k])}/${Math.round(tr.dia[k])}` : tr.main[k]);
+  return `<dl class="stats">
+    <div><dt>${esc(t("average"))}</dt><dd>${esc(val("avg"))}</dd></div>
+    <div><dt>${esc(t("highest"))}</dt><dd>${esc(val("max"))}</dd></div>
+    <div><dt>${esc(t("lowest"))}</dt><dd>${esc(val("min"))}</dd></div>
+    <div><dt>${esc(t("inRangeShort"))}</dt><dd>${tr.inRange}/${tr.list.length}</dd></div>
+  </dl>`;
 }
 
-function viewVisits() {
-  const up = upcomingAppts();
-  const past = state.appts.filter((a) => !up.includes(a)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)).slice(0, 10);
-  return `<div class="page-head"><h1>${esc(t("navVisits"))}</h1>
-      <button class="btn" data-action="open-visit">${icon("plus")}${esc(t("addVisit"))}</button></div>
-    <section><h2 class="sub">${esc(t("upcoming"))}</h2>${up.length ? `<div class="list">${up.map((a) => visitCard(a)).join("")}</div>` : `<p class="empty">${esc(t("noVisits"))}</p>`}</section>
-    ${past.length ? `<section class="past"><h2 class="sub">${esc(t("past"))}</h2><div class="list">${past.map((a) => visitCard(a)).join("")}</div></section>` : ""}`;
+function viewReadings() {
+  const p = person();
+  const alerts = latestVitals(p).filter((v) => Date.now() - new Date(v.at) < 864e5).map((v) => [v, adviceKey(v)]).filter(([, k]) => k);
+  const types = Object.keys(VITALS);
+  const cards = types.map((type) => {
+    const last = p.vitals.filter((v) => v.type === type).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+    if (!last) return "";
+    const tr = trend(p.vitals, type, range);
+    return `<section class="card reading">
+      <div class="card-head"><h2>${esc(t(type))}</h2>${levelBadge(last)}</div>
+      <p class="big-val"><strong>${esc(formatVital(last))}</strong> ${VITALS[type].unit}<span class="quiet small"> ${esc(ago(last.at))}${last.context ? `, ${esc(t(last.context))}` : ""}</span></p>
+      ${chart(tr, type)}
+      ${statRow(tr, type)}
+      <button class="link-btn" data-action="open-vital" data-type="${type}">${icon("plus", 16)}${esc(t("logReading"))}</button>
+    </section>`;
+  }).join("");
+  const missing = types.filter((type) => !p.vitals.some((v) => v.type === type));
+  const recent = [...p.vitals].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 15);
+  return `${pageHead(t("navVitals"), `<button class="btn" data-action="open-vital">${icon("plus")}${esc(t("logReading"))}</button>`, esc(t("forName", { name: nameOf(p) })))}
+    ${alerts.map(([v, k]) => `<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p><a class="btn danger small" href="tel:108">108</a></div>`).join("")}
+    ${p.vitals.length ? `<div class="seg" role="radiogroup" aria-label="${esc(t("showLast"))}">${[7, 30, 90].map((d) =>
+      `<button role="radio" aria-checked="${range === d}" data-action="range" data-days="${d}">${esc(t("daysN", { n: d }))}</button>`).join("")}</div>` : ""}
+    <div class="readings-grid">${cards}</div>
+    ${missing.length ? `<div class="add-row">${missing.map((type) => `<button class="chip-btn" data-action="open-vital" data-type="${type}">${icon("plus", 16)}${esc(t(type))}</button>`).join("")}</div>` : ""}
+    ${recent.length ? `<details class="card"><summary><h2>${esc(t("allReadings"))}</h2></summary><ul class="readings">${recent.map((v) =>
+      `<li><span class="r-type">${esc(t(v.type))}</span><span class="r-val"><strong>${esc(formatVital(v))}</strong> ${VITALS[v.type].unit}</span>
+        ${levelBadge(v)}<span class="quiet small">${esc(fmtWhen(v.at))}</span>
+        <button class="icon-btn" data-action="del-vital" data-id="${v.id}" aria-label="${esc(t("delete"))}">${icon("trash", 16)}</button></li>`).join("")}</ul></details>`
+      : emptyState(t("noReadings"))}`;
 }
 
-const FLAG_MARK = { high: "↑", low: "↓", abnormal: "!" };
+// ---------- Ask (chat, reports, voice) ----------
 
-function reportCard(r) {
-  const flagged = r.results.filter((x) => FLAG_MARK[x.flag]);
-  return `<article class="report">
-    <header><div><h3>${esc(r.title)}</h3><p class="quiet">${esc([r.patient && t("reportFor", { name: r.patient }), r.date, r.lab].filter(Boolean).join(", "))}</p></div>
-      <button class="icon-btn" data-action="del-report" data-id="${r.id}" aria-label="${esc(`${t("delete")} ${r.title}`)}">${icon("trash", 18)}</button></header>
-    <p>${esc(r.summary)}</p>
-    ${r.results.length ? `<p class="${flagged.length ? "warn-text" : "ok-text"}">${esc(flagged.length ? t("needsAttention", { n: flagged.length }) : t("allInRange"))}</p>
-    <div class="table-wrap"><table><thead><tr><th scope="col">${esc(t("test"))}</th><th scope="col">${esc(t("result"))}</th><th scope="col">${esc(t("range"))}</th></tr></thead><tbody>
-      ${r.results.map((x) => `<tr class="${FLAG_MARK[x.flag] ? "flagged" : ""}"><th scope="row">${esc(x.test)}</th>
-        <td>${esc(x.value)} ${esc(x.unit)}${FLAG_MARK[x.flag] ? ` <span class="flag" aria-label="${esc(x.flag)}">${FLAG_MARK[x.flag]}</span>` : ""}</td><td>${esc(x.range)}</td></tr>`).join("")}
-    </tbody></table></div>` : ""}
-  </article>`;
-}
+const speech = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+const SPEECH_LANG = { en: "en-IN", kn: "kn-IN", hi: "hi-IN" };
+let listening = null;
 
-function callLinks(mental) {
-  return `<ul class="calls">
-    <li><a class="call primary" href="tel:112">${icon("phone")}${esc(t("call112"))}</a></li>
-    <li><a class="call" href="tel:108">${icon("phone")}${esc(t("call108"))}</a></li>
-    ${mental ? `<li><a class="call" href="tel:14416">${icon("phone")}${esc(t("call14416"))}</a></li>` : ""}
-  </ul>`;
-}
-
-function msgHtml(m) {
+function msgHtml(m, i) {
   if (m.role === "flag") {
     return `<div class="msg flag" role="alert"><h3>${esc(t("emergencyTitle"))}</h3><p>${esc(t("emergencyBody"))}</p>${callLinks(m.kinds.includes("selfharm"))}</div>`;
   }
@@ -378,295 +360,69 @@ function msgHtml(m) {
   const body = m.pending && !m.content
     ? `<span class="typing"><span></span><span></span><span></span>${esc(m.status || t("thinking"))}</span>`
     : md(m.content);
-  return `<div class="msg bot${m.error ? " err" : ""}"><div class="bubble">${body}</div></div>`;
+  const speak = !m.pending && !m.error && "speechSynthesis" in globalThis
+    ? `<button class="link-btn small" data-action="speak" data-i="${i}">${icon("speaker", 16)}${esc(t("readAloud"))}</button>` : "";
+  return `<div class="msg bot${m.error ? " err" : ""}"><div class="bubble">${body}${speak}</div></div>`;
 }
 
 function viewAsk() {
-  const intro = state.chat.length
+  const p = person();
+  const intro = p.chat.length
     ? ""
     : `<div class="ask-intro"><p>${esc(t("askIntro"))}</p><div class="chips">${["try1", "try2", "try3"]
-        .map((k) => `<button class="chip" data-action="suggest" data-text="${esc(t(k))}">${esc(t(k))}</button>`).join("")}</div></div>`;
+        .map((k) => `<button class="chip-btn" data-action="suggest" data-text="${esc(t(k))}">${esc(t(k))}</button>`).join("")}</div></div>`;
   return `<div class="ask">
-    <div class="page-head"><h1>${esc(t("navAsk"))}</h1>
-      ${state.chat.length ? `<button class="btn ghost small" data-action="clear-chat"${busy ? " disabled" : ""}>${esc(t("clearChat"))}</button>` : ""}</div>
-    ${aiProvider === "gemini" ? `<p class="demo-note" role="note">${esc(t("demoNotice"))}
-      <a href="https://github.com/HarshitCV808/kshema/tree/main/samples" target="_blank" rel="noopener">${esc(t("sampleReports"))}</a></p>` : ""}
-    ${state.reports.length ? `<details class="reports"><summary>${icon("file", 18)}${esc(t("reports", { n: state.reports.length }))}</summary>${state.reports.map(reportCard).join("")}</details>` : ""}
-    <div id="chat-log" class="chat-log" aria-live="polite" aria-busy="${busy}">${intro}${state.chat.map(msgHtml).join("")}</div>
+    ${pageHead(t("navAsk"), p.chat.length ? `<button class="btn quiet small" data-action="clear-chat"${busy ? " disabled" : ""}>${esc(t("clearChat"))}</button>` : "", esc(t("forName", { name: nameOf(p) })))}
+    ${aiProvider === "gemini" ? `<p class="demo-note" role="note">${esc(t("demoNotice"))}</p>` : ""}
+    <a class="check-cta" href="#check">${icon("stetho", 22)}<span><strong>${esc(t("notWell"))}</strong>${esc(t("checkCta"))}</span>${icon("chevron", 18)}</a>
+    <div id="chat-log" class="chat-log" aria-live="polite" aria-busy="${busy}">${intro}${p.chat.map(msgHtml).join("")}</div>
     <form id="composer" class="composer">
-      <label class="attach icon-btn" title="${esc(t("attach"))}">
+      <label class="icon-btn attach" title="${esc(t("attach"))}">
         <input type="file" class="sr-only" id="report-file" accept="${REPORT_TYPES.join(",")}"${busy ? " disabled" : ""}>
         <span class="sr-only">${esc(t("attach"))}</span>${icon("clip")}</label>
       <label class="sr-only" for="msg">${esc(t("messagePlaceholder"))}</label>
       <textarea id="msg" name="msg" rows="1" enterkeyhint="send" placeholder="${esc(t("messagePlaceholder"))}"></textarea>
+      ${speech ? `<button type="button" class="icon-btn mic${listening ? " on" : ""}" data-action="mic" aria-pressed="${!!listening}" aria-label="${esc(t("speak"))}">${icon("mic")}</button>` : ""}
       <button class="send" aria-label="${esc(t("send"))}"${busy ? " disabled" : ""}>${icon("send")}</button>
     </form>
   </div>`;
 }
 
-function viewMe() {
-  const p = state.profile;
-  const s = state.settings;
-  return `<div class="page-head"><h1>${esc(t("navMe"))}</h1></div>
-  <form id="profile-form" class="panel form-grid">
-    ${field(t("yourName"), `<input name="name" value="${esc(p.name)}" autocomplete="name">`)}
-    <div class="row-2">
-      ${field(t("age"), `<input name="age" type="number" min="0" max="120" inputmode="numeric" value="${esc(p.age)}">`)}
-      ${field(t("sex"), `<select name="sex"><option value=""></option>${options([["female", t("female")], ["male", t("male")], ["other", t("other")]], p.sex)}</select>`)}
-    </div>
-    ${field(t("conditions"), `<input name="conditions" value="${esc(p.conditions)}">`, t("conditionsHint"))}
-    ${field(t("allergies"), `<input name="allergies" value="${esc(p.allergies)}">`)}
-    <fieldset><legend>${esc(t("doseTimes"))}</legend><div class="row-3">
-      ${SLOTS.map((slot) => field(t(slot), `<input type="time" name="slot-${slot}" value="${esc(s.slotTimes[slot])}" required>`)).join("")}
-    </div></fieldset>
-    <button class="btn">${esc(t("save"))}</button>
-  </form>
-  <section class="panel"><fieldset><legend>${esc(t("appearance"))}</legend>
-    <div class="day-picks">${[["system", t("themeSystem")], ["light", t("themeLight")], ["dark", t("themeDark")]]
-      .map(([v, label]) => `<label class="day-pick"><input type="radio" name="theme" value="${v}"${(s.theme || "system") === v ? " checked" : ""}>
-        <span>${esc(label)}</span></label>`).join("")}</div></fieldset></section>
-  ${reminderCard()}
-  <section class="panel"><h2>${esc(t("yourData"))}</h2><p class="quiet">${esc(t("privacy"))}</p>
-    <div class="btn-row">
-      <button class="btn ghost" data-action="export">${icon("download")}${esc(t("exportData"))}</button>
-      <label class="btn ghost">${icon("file")}${esc(t("importData"))}<input type="file" id="import-file" class="sr-only" accept="application/json,.json"></label>
-      <button class="btn ghost danger-text" data-action="delete-all">${icon("trash")}${esc(t("deleteAll"))}</button>
-    </div></section>`;
-}
-
-function render() {
-  document.documentElement.lang = state.settings.lang;
-  applyTheme();
-  $(".skip").textContent = t("skip");
-  $("#brand-name").textContent = t("brand");
-  $("#lang").value = state.settings.lang;
-  $(".sos").innerHTML = `${icon("phone", 18)}<span>${esc(t("sos"))}</span>`;
-  $(".sos").setAttribute("aria-label", t("sos")); // label hidden on narrow screens
-  const me = $(".me-link");
-  me.innerHTML = icon("user");
-  me.setAttribute("aria-label", t("navMe"));
-  me.toggleAttribute("aria-current", view === "me");
-  $("#tabs").innerHTML = NAV.map(([id, ic, label]) =>
-    `<a href="#${id}"${id === view ? ' aria-current="page"' : ""}>${icon(ic, 22)}<span>${esc(t(label))}</span></a>`).join("");
-  $("#main").innerHTML = VIEWS[view]();
-  if (view === "ask") scrollChat();
-}
-
-// "system" follows the device; "light" or "dark" overrides it (styles.css reads data-theme).
-function applyTheme() {
-  const theme = state.settings.theme;
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
-}
-
-function route(focus = true) {
-  if ($("#sheet").open && !sheetLocked) $("#sheet").close(); // back button leaves an open form
-  const v = location.hash.slice(1);
-  view = VIEWS[v] ? v : "today";
-  render();
-  if (focus) {
-    $("#main").focus({ preventScroll: true });
-    if (view !== "ask") window.scrollTo(0, 0);
-  }
-}
-
-// ---------- sheets (forms in a modal dialog) ----------
-
-let sheetSubmit = null;
-let sheetLocked = false;
-
-function openSheet(title, body, onSubmit, { submitLabel = t("save"), locked = false } = {}) {
-  const d = $("#sheet");
-  sheetSubmit = onSubmit;
-  sheetLocked = locked;
-  d.innerHTML = `<form class="sheet-form">
-    <header class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>
-      ${locked ? "" : `<button type="button" class="icon-btn" data-action="close-sheet" aria-label="${esc(t("close"))}">${icon("x")}</button>`}</header>
-    <div class="sheet-body">${body}</div>
-    <footer class="sheet-foot">
-      ${locked ? "" : `<button type="button" class="btn ghost" data-action="close-sheet">${esc(t("cancel"))}</button>`}
-      <button class="btn">${esc(submitLabel)}</button></footer>
-  </form>`;
-  if (!d.open) d.showModal();
-  d.querySelector(".sheet-body :is(input, select, textarea)")?.focus();
-}
-
-function openMed(id) {
-  const m = state.meds.find((x) => x.id === id) ?? {
-    name: "", strength: "", pattern: [1, 0, 1], food: "after", start: todayKey(), end: "", stock: "", notes: "",
-  };
-  openSheet(id ? t("editMed") : t("addMed"), `
-    ${field(t("medName"), `<input name="name" required value="${esc(m.name)}" autocomplete="off">`)}
-    ${field(t("strength"), `<input name="strength" value="${esc(m.strength)}">`, t("strengthHint"))}
-    <fieldset><legend>${esc(t("pattern"))}</legend><p class="hint">${esc(t("patternHint"))}</p>
-      <div class="pattern-inputs">${SLOTS.map((s, i) => `<label><span>${esc(t(s))}</span>
-        <input type="number" name="p${i}" min="0" max="10" step="0.5" inputmode="decimal" value="${esc(m.pattern[i])}" required></label>`)
-        .join('<span class="dash" aria-hidden="true">-</span>')}</div></fieldset>
-    ${field(t("food"), `<select name="food">${options(["before", "after", "with", "anytime"].map((f) => [f, t(f)]), m.food)}</select>`)}
-    <fieldset><legend>${esc(t("days"))}</legend><p class="hint">${esc(t("daysHint"))}</p>
-      <div class="day-picks">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label class="day-pick">
-        <input type="checkbox" name="days" value="${d}"${!m.days?.length || m.days.includes(d) ? " checked" : ""}>
-        <span>${esc(weekday(d))}</span></label>`).join("")}</div></fieldset>
-    <div class="row-2">
-      ${field(t("startDate"), `<input type="date" name="start" value="${esc(m.start)}" required>`)}
-      ${field(t("endDate"), `<input type="date" name="end" value="${esc(m.end)}" min="${esc(m.start)}">`, t("endHint"))}
-    </div>
-    ${field(t("stock"), `<input type="number" name="stock" min="0" max="9999" inputmode="numeric" value="${esc(m.stock)}">`, t("stockHint"))}
-    ${field(t("notes"), `<input name="notes" value="${esc(m.notes)}">`)}`,
-  (fd) => {
-    upsert(state.meds, {
-      id: m.id ?? uid(),
-      color: m.color ?? PILL_COLORS[state.meds.length % PILL_COLORS.length],
-      name: fd.get("name").trim(),
-      strength: fd.get("strength").trim(),
-      pattern: [0, 1, 2].map((i) => Math.max(0, Number(fd.get(`p${i}`)) || 0)),
-      food: fd.get("food"),
-      days: ((d) => (d.length === 7 ? [] : d))(fd.getAll("days").map(Number)), // [] = every day
-      start: fd.get("start"),
-      end: fd.get("end"),
-      stock: empty(fd.get("stock")) ? "" : Number(fd.get("stock")),
-      notes: fd.get("notes").trim(),
-    });
-  });
-}
-
-const vitalFields = (type, v = {}) => {
-  const num = (name, label, min, max, step = 1) =>
-    field(label, `<input type="number" name="${name}" min="${min}" max="${max}" step="${step}" inputmode="decimal" value="${esc(v[name])}" required>`);
-  const unit = VITALS[type].unit;
-  switch (type) {
-    case "bp":
-      return `<div class="row-2">${num("sys", `${t("systolic")} (${unit})`, 50, 260)}${num("dia", `${t("diastolic")} (${unit})`, 30, 160)}</div>`;
-    case "sugar":
-      return num("value", `${t("value")} (${unit})`, 20, 600) +
-        field(t("sugarWhen"), `<select name="context">${options(["fasting", "afterMeal", "random"].map((c) => [c, t(c)]), "fasting")}</select>`);
-    case "weight": return num("value", `${t("value")} (${unit})`, 2, 300, 0.1);
-    case "pulse": return num("value", `${t("value")} (${unit})`, 20, 250);
-    case "spo2": return num("value", `${t("value")} (${unit})`, 50, 100);
-    case "temp": return num("value", `${t("value")} (°F / °C)`, 30, 110, 0.1);
-  }
-};
-
-function openVital(type = "bp") {
-  const now = new Date();
-  const local = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
-  openSheet(t("logReading"), `
-    ${field(t("type"), `<select name="type" data-action="vital-type">${options(Object.keys(VITALS).map((k) => [k, t(k)]), type)}</select>`)}
-    <div class="vital-fields">${vitalFields(type)}</div>
-    ${field(t("when"), `<input type="datetime-local" name="at" value="${local}" max="${local}" required>`)}`,
-  (fd) => {
-    const type = fd.get("type");
-    const values = Object.fromEntries(VITALS[type].fields.map((f) => [f, Number(fd.get(f))]));
-    if (type === "temp") values.value = toFahrenheit(values.value);
-    const v = { id: uid(), type, values, context: fd.get("context") || "", at: new Date(fd.get("at")).toISOString() };
-    state.vitals.push(v);
-    const advice = adviceKey(v);
-    if (advice) setTimeout(() => openEmergency(false, t(advice)));
-  });
-}
-
-function openVisit(id) {
-  const a = state.appts.find((x) => x.id === id) ?? { doctor: "", specialty: "", clinic: "", date: "", time: "10:00", notes: "" };
-  openSheet(id ? t("edit") : t("addVisit"), `
-    ${field(t("doctor"), `<input name="doctor" required value="${esc(a.doctor)}">`)}
-    ${field(t("specialty"), `<input name="specialty" value="${esc(a.specialty)}">`)}
-    ${field(t("clinic"), `<input name="clinic" value="${esc(a.clinic)}">`)}
-    <div class="row-2">
-      ${field(t("date"), `<input type="date" name="date" required value="${esc(a.date)}">`)}
-      ${field(t("time"), `<input type="time" name="time" required value="${esc(a.time)}">`)}
-    </div>
-    ${field(t("visitNotes"), `<textarea name="notes" rows="3">${esc(a.notes)}</textarea>`)}`,
-  (fd) => {
-    upsert(state.appts, {
-      id: a.id ?? uid(),
-      ...Object.fromEntries(["doctor", "specialty", "clinic", "date", "time", "notes"].map((k) => [k, fd.get(k).trim()])),
-    });
-  });
-}
-
-function openWelcome() {
-  const p = state.profile;
-  openSheet(t("welcomeTitle"), `
-    <p>${esc(t("welcomeBody"))}</p>
-    ${field(t("language"), `<select name="lang" data-action="welcome-lang">${options([["en", "English"], ["kn", "ಕನ್ನಡ"], ["hi", "हिन्दी"]], state.settings.lang)}</select>`)}
-    <div class="row-2">
-      ${field(t("yourName"), `<input name="name" value="${esc(p.name)}" autocomplete="name">`)}
-      ${field(t("age"), `<input name="age" type="number" min="0" max="120" inputmode="numeric" value="${esc(p.age)}">`)}
-    </div>
-    <p class="privacy">${esc(t("privacy"))}</p>`,
-  (fd) => {
-    state.profile.name = fd.get("name").trim();
-    state.profile.age = fd.get("age");
-    state.settings.consent = true;
-  }, { submitLabel: t("agree"), locked: true });
-}
-
-function openEmergency(mental = true, message = "") {
-  const d = $("#emergency");
-  d.innerHTML = `<h2 id="em-title">${esc(t("emergencyTitle"))}</h2><p>${esc(message || t("emergencyBody"))}</p>
-    ${callLinks(mental)}<button type="button" class="btn ghost" data-action="close-emergency">${esc(t("close"))}</button>`;
-  if (!d.open) d.showModal();
-}
-
-function downloadIcs(a) {
-  const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const text = (s) => String(s || "").replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\n/g, "\\n");
-  const start = new Date(`${a.date}T${a.time}`);
-  const alarm = (trigger) => ["BEGIN:VALARM", `TRIGGER:${trigger}`, "ACTION:DISPLAY", `DESCRIPTION:${text(a.doctor)}`, "END:VALARM"];
-  const ics = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Kshema//EN", "BEGIN:VEVENT",
-    `UID:${a.id}@kshema`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(start)}`,
-    `DTEND:${stamp(new Date(start.getTime() + 30 * 6e4))}`,
-    `SUMMARY:${text(a.doctor + (a.specialty ? ` (${a.specialty})` : ""))}`,
-    `LOCATION:${text(a.clinic)}`, `DESCRIPTION:${text(a.notes)}`,
-    ...alarm("-P1D"), ...alarm("-PT1H"),
-    "END:VEVENT", "END:VCALENDAR",
-  ].join("\r\n");
-  download(`visit-${a.date}.ics`, ics, "text/calendar");
-}
-
-// ---------- assistant ----------
-
-// Everything the assistant should know, as plain text. Built fresh for each question.
-function buildContext() {
+// Everything the assistant should know about the open person, as plain text.
+function buildContext(p) {
   const key = todayKey();
-  const p = state.profile;
+  const pr = p.profile;
   const lines = [`Today: ${key}`];
   const prof = [
-    p.name && `Name: ${p.name}`, p.age && `Age: ${p.age}`, p.sex && `Sex: ${p.sex}`,
-    p.conditions && `Conditions: ${p.conditions}`, p.allergies && `Allergies: ${p.allergies}`,
+    `Name: ${nameOf(p)} (the app user's ${p.relation === "self" ? "own record" : p.relation})`, pr.age && `Age: ${pr.age}`, pr.sex && `Sex: ${pr.sex}`,
+    pr.blood && `Blood group: ${pr.blood}`, pr.conditions && `Conditions: ${pr.conditions}`, pr.allergies && `Allergies: ${pr.allergies}`,
   ].filter(Boolean);
-  if (prof.length) lines.push(`Profile: ${prof.join("; ")}`);
-
-  const meds = state.meds.filter((m) => isOngoing(m, key)); // weekly medicines too, not only today's
+  lines.push(`Profile: ${prof.join("; ")}`);
+  const meds = p.meds.filter((m) => isOngoing(m, key));
   if (meds.length) {
     lines.push("Current medicines (dose pattern is morning-afternoon-night):");
     for (const m of meds) {
       const food = m.food === "anytime" ? "any time" : `${m.food} food`;
       const days = m.days?.length ? `, only on ${m.days.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join("/")}` : "";
-      lines.push(`- ${m.name} ${m.strength} ${m.pattern.join("-")}, ${food}${days}${m.notes ? `, note: ${m.notes}` : ""}`);
+      lines.push(`- ${m.name} ${m.strength} ${perDay(m) ? m.pattern.join("-") : "as needed (SOS)"}, ${food}${days}${m.notes ? `, note: ${m.notes}` : ""}`);
     }
     // Up to yesterday, so today's not-yet-due doses don't read as missed.
-    const wk = adherence(state.meds, state.taken, addDays(key, -1), 7).reduce((a, d) => [a[0] + d.done, a[1] + d.due], [0, 0]);
+    const wk = adherence(p.meds, p.taken, addDays(key, -1), 7).reduce((a, d) => [a[0] + d.done, a[1] + d.due], [0, 0]);
     if (wk[1]) lines.push(`Doses marked taken in the 7 days before today: ${wk[0]} of ${wk[1]}`);
   }
-
-  const readings = Object.keys(VITALS).flatMap((type) =>
-    state.vitals.filter((v) => v.type === type).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3));
+  const readings = Object.keys(VITALS).flatMap((type) => p.vitals.filter((v) => v.type === type).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3));
   if (readings.length) {
     lines.push("Recent readings:");
     for (const v of readings) {
       lines.push(`- ${STRINGS.en[v.type]}: ${formatVital(v)} ${VITALS[v.type].unit}${v.context ? ` (${STRINGS.en[v.context]})` : ""} on ${todayKey(new Date(v.at))} [${classifyVital(v)}]`);
     }
   }
-
-  const up = upcomingAppts().slice(0, 3);
+  const up = upcomingAppts(p).slice(0, 3);
   if (up.length) {
     lines.push("Upcoming appointments:");
     for (const a of up) lines.push(`- ${a.doctor}${a.specialty ? ` (${a.specialty})` : ""} on ${a.date} ${a.time}${a.clinic ? ` at ${a.clinic}` : ""}`);
   }
-
-  for (const r of state.reports.slice(0, 5)) {
+  for (const r of p.reports.slice(0, 5)) {
     lines.push(`Report: ${r.title}${r.patient ? `, for ${r.patient}` : ""}${r.date ? `, ${r.date}` : ""}${r.lab ? `, ${r.lab}` : ""}`);
     for (const x of r.results) lines.push(`  - ${x.test}: ${x.value} ${x.unit} (ref ${x.range || "n/a"}) [${x.flag}]`);
     if (!r.results.length && r.summary) lines.push(`  Summary: ${r.summary}`);
@@ -674,22 +430,12 @@ function buildContext() {
   return lines.join("\n");
 }
 
-const ERRORS = {
-  missing_key: "errNoKey", busy: "errBusy", offline: "errOffline", refused: "errRefused", too_large: "fileTooBig",
-  bad_file: "fileType", no_local_ai: "errNoLocalAi", no_model: "errNoModel", scanned_pdf: "errScannedPdf",
-};
-const errText = (code) => t(ERRORS[code] ?? (/fetch|network/i.test(code) ? "errOffline" : "errFailed"));
-
-function scrollChat() {
-  $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
-}
-
 function renderChatLog() {
   const log = $("#chat-log");
   if (!log) return;
-  log.innerHTML = state.chat.map(msgHtml).join("");
+  log.innerHTML = person().chat.map(msgHtml).join("");
   log.setAttribute("aria-busy", busy);
-  scrollChat();
+  log.lastElementChild?.scrollIntoView({ block: "end" });
 }
 
 let painting = false;
@@ -700,28 +446,26 @@ function paintReply(m) {
     painting = false;
     const el = $("#chat-log .msg.bot:last-child .bubble");
     if (el) el.innerHTML = md(m.content);
-    scrollChat();
+    $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
   });
 }
 
 async function ask(text) {
   text = text.trim();
   if (busy || !text) return;
+  const p = person();
   busy = true;
-  state.chat = state.chat.slice(-100); // keeps browser storage from filling up
-  state.chat.push({ role: "user", content: text, at: Date.now() });
+  p.chat = p.chat.slice(-100); // keeps browser storage from filling up
+  p.chat.push({ role: "user", content: text, at: Date.now() });
   const reply = { role: "assistant", content: "", at: Date.now(), pending: true };
-  state.chat.push(reply);
+  p.chat.push(reply);
   if (view === "ask") render();
-  const history = state.chat
-    .filter((m) => (m.role === "user" || m.role === "assistant") && m.content && !m.error)
-    .map(({ role, content }) => ({ role, content }));
-
+  const history = p.chat.filter((m) => (m.role === "user" || m.role === "assistant") && m.content && !m.error).map(({ role, content }) => ({ role, content }));
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ messages: history.slice(-20), context: buildContext(), lang: state.settings.lang }),
+      body: JSON.stringify({ messages: history.slice(-20), context: buildContext(p), lang: state.settings.lang }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "failed");
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -740,7 +484,7 @@ async function ask(text) {
           reply.content += ev.text;
           paintReply(reply);
         } else if (ev.type === "redflag") {
-          state.chat.splice(state.chat.indexOf(reply), 0, { role: "flag", kinds: ev.kinds, at: Date.now() });
+          p.chat.splice(p.chat.indexOf(reply), 0, { role: "flag", kinds: ev.kinds, at: Date.now() });
           renderChatLog();
           openEmergency(ev.kinds.includes("selfharm"));
         } else if (ev.type === "error") {
@@ -762,64 +506,24 @@ async function ask(text) {
   }
 }
 
-// Restore a file made by "Download my data". Rendering escapes every field, so a tampered
-// file can't inject markup; it is checked only for the right shape.
-async function restore(file) {
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    const lists = ["meds", "vitals", "appts", "reports", "chat"];
-    if (typeof data !== "object" || !data || lists.some((k) => k in data && !Array.isArray(data[k]))) throw new Error();
-    if (!confirm(t("importConfirm"))) return;
-    state = normalize(data);
-    save();
-    render();
-    toast(t("importDone"));
-  } catch {
-    toast(t("importBad"));
-  }
-}
-
-const toBase64 = (file) =>
-  new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(",")[1]);
-    r.onerror = () => reject(new Error("bad_file"));
-    r.readAsDataURL(file);
-  });
-
-// Phone photos are often several MB. Claude rejects images over 5 MB, and both AIs read a
-// ~2000 px image faster with no loss of legibility, so shrink before upload.
-async function shrinkImage(file) {
-  const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-  if (scale === 1 && file.size < 4e6) return file;
-  const canvas = Object.assign(document.createElement("canvas"), {
-    width: Math.round(bmp.width * scale),
-    height: Math.round(bmp.height * scale),
-  });
-  canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+async function readFile(file) {
+  if (!REPORT_TYPES.includes(file.type)) throw new Error("bad_file");
+  const pdf = file.type === "application/pdf";
+  if (file.size > (pdf ? 8 : 25) * 1024 * 1024) throw new Error("too_large");
+  const upload = pdf ? file : await shrinkImage(file).catch(() => Promise.reject(new Error("bad_file")));
+  return { mediaType: upload.type, data: await toBase64(upload) };
 }
 
 async function attachReport(file) {
   if (!file || busy) return;
-  if (!REPORT_TYPES.includes(file.type)) return toast(t("fileType"));
-  const pdf = file.type === "application/pdf";
-  if (file.size > (pdf ? 8 : 25) * 1024 * 1024) return toast(t("fileTooBig"));
+  const p = person();
   busy = true;
   const note = { role: "assistant", content: "", at: Date.now(), pending: true, status: t("readingReport") };
-  state.chat.push(note);
+  p.chat.push(note);
+  if (view !== "ask") location.hash = "#ask";
   render();
   try {
-    const upload = pdf ? file : await shrinkImage(file).catch(() => Promise.reject(new Error("bad_file")));
-    const res = await fetch("/api/report", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: file.name, mediaType: upload.type, data: await toBase64(upload), lang: state.settings.lang }),
-    });
-    const json = await res.json().catch(() => ({ error: "failed" }));
-    if (!res.ok) throw new Error(json.error);
+    const json = await postJson("/api/report", { ...(await readFile(file)), name: file.name, lang: state.settings.lang });
     if (!json.is_report) {
       note.content = t("notAReport");
       note.error = true;
@@ -829,7 +533,7 @@ async function attachReport(file) {
         patient: json.patient, date: json.date, lab: json.lab, summary: json.summary,
         results: (json.results ?? []).map((x) => ({ ...x, flag: rangeFlag(x.value, x.range) ?? x.flag })),
       };
-      state.reports.unshift(rep);
+      p.reports.unshift(rep);
       const flagged = rep.results.filter((x) => FLAG_MARK[x.flag]);
       note.content = `**${t("reportAdded")}: ${rep.title}**${rep.date ? ` (${rep.date})` : ""}\n\n${rep.summary}` +
         (flagged.length ? `\n\n${flagged.map((x) => `- ${x.test}: ${x.value} ${x.unit} ${FLAG_MARK[x.flag]} (${x.range})`).join("\n")}` : "");
@@ -841,41 +545,615 @@ async function attachReport(file) {
   note.pending = false;
   busy = false;
   save();
-  if (view === "ask") render();
+  render();
 }
 
-// ---------- reminders ----------
+function toggleMic() {
+  if (listening) return listening.stop();
+  const rec = new speech();
+  rec.lang = SPEECH_LANG[state.settings.lang];
+  rec.interimResults = true;
+  const box = $("#msg");
+  const before = box.value ? `${box.value} ` : "";
+  rec.onresult = (e) => (box.value = before + [...e.results].map((r) => r[0].transcript).join(""));
+  rec.onerror = (e) => e.error !== "aborted" && toast(t(e.error === "not-allowed" ? "micBlocked" : "micFailed"));
+  rec.onend = () => {
+    listening = null;
+    $(".mic")?.classList.remove("on");
+    $(".mic")?.setAttribute("aria-pressed", "false");
+  };
+  listening = rec;
+  rec.start();
+  $(".mic").classList.add("on");
+  $(".mic").setAttribute("aria-pressed", "true");
+}
 
-// shortcut: browser notifications only fire while a Kshema tab is open; the mobile app
-// version should use native scheduled notifications. Calendar files (.ics) cover visits.
+function speak(i) {
+  const m = person().chat[i];
+  if (!m) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(m.content.replace(/\*\*/g, "").replace(/^[-*•]\s+/gm, ""));
+  u.lang = SPEECH_LANG[state.settings.lang];
+  u.rate = 0.95;
+  speechSynthesis.speak(u);
+}
+
+// ---------- Guided symptom check ----------
+
+const SYMPTOMS = ["fever", "headache", "cough", "stomach", "vomiting", "dizziness", "pain", "rash", "breathless", "other"];
+const DANGERS = ["d_chest", "d_breath", "d_faint", "d_weak", "d_confused", "d_bleed", "d_fever", "d_neck"];
+
+function viewCheck() {
+  const p = person();
+  return `${backLink("ask")}${pageHead(t("checkTitle"), "", esc(t("forName", { name: nameOf(p) })))}
+  <form id="check-form" class="check">
+    <fieldset class="card danger-q"><legend><h2>${esc(t("q_danger"))}</h2></legend>
+      <p class="quiet small">${esc(t("q_dangerHint"))}</p>
+      ${chips("danger", DANGERS.map((d) => [d, t(d)]), [], "checkbox")}</fieldset>
+    <fieldset class="card"><legend><h2>${esc(t("q_main"))}</h2></legend>${chips("symptom", SYMPTOMS.map((s) => [s, t(`sym_${s}`)]), [], "checkbox")}</fieldset>
+    <fieldset class="card"><legend><h2>${esc(t("q_since"))}</h2></legend>${chips("since", ["today", "1-3", "4-7", "week"].map((s) => [s, t(`since_${s}`)]), "")}</fieldset>
+    <fieldset class="card"><legend><h2>${esc(t("q_how"))}</h2></legend>${chips("severity", ["mild", "moderate", "severe"].map((s) => [s, t(`sev_${s}`)]), "")}</fieldset>
+    <div class="card">${field(t("q_more"), `<textarea name="more" rows="3"></textarea>`, t("q_moreHint"))}</div>
+    <button class="btn big">${icon("stetho")}${esc(t("checkGo"))}</button>
+  </form>`;
+}
+
+function submitCheck(fd) {
+  const p = person();
+  const danger = fd.getAll("danger");
+  const symptoms = fd.getAll("symptom");
+  if (!danger.length && !symptoms.length && !fd.get("more").trim()) return toast(t("checkEmpty"));
+  // Fixed rule, no AI: any danger sign shows the emergency numbers first.
+  if (danger.length) openEmergency(false, t("checkDanger"));
+  const en = (k) => STRINGS.en[k];
+  const pr = p.profile;
+  const text = [
+    `Guided symptom check for ${nameOf(p)}${pr.age ? `, age ${pr.age}` : ""}${pr.sex ? `, ${pr.sex}` : ""}.`,
+    symptoms.length && `Main symptoms: ${symptoms.map((s) => en(`sym_${s}`)).join(", ")}.`,
+    fd.get("since") && `Since: ${en(`since_${fd.get("since")}`)}.`,
+    fd.get("severity") && `Severity: ${en(`sev_${fd.get("severity")}`)}.`,
+    danger.length && `Warning signs present: ${danger.map(en).join(", ")}.`,
+    fd.get("more").trim() && `More details: ${fd.get("more").trim()}`,
+    "What should we do next?",
+  ].filter(Boolean).join(" ");
+  location.hash = "#ask";
+  ask(text);
+}
+
+// ---------- More: visits, reports, family, medical ID, summary, settings, help ----------
+
+function viewMore() {
+  const items = [
+    ["visits", "calendar"], ["reports", "file"], ["family", "users"], ["id", "id"],
+    ["summary", "printer"], ["check", "stetho"], ["settings", "settings"], ["help", "help"],
+  ];
+  return `${pageHead(t("navMore"))}
+    <div class="seg lang-seg" role="radiogroup" aria-label="${esc(t("language"))}">${[["en", "English"], ["kn", "ಕನ್ನಡ"], ["hi", "हिन्दी"]].map(([v, l]) =>
+      `<button role="radio" lang="${v}" aria-checked="${state.settings.lang === v}" data-action="lang" data-lang="${v}">${l}</button>`).join("")}</div>
+    <ul class="menu">${items.map(([id, ic]) => `<li><a href="#${id}">${icon(ic, 22)}<span><strong>${esc(t(`nav_${id}`))}</strong><span class="quiet small">${esc(t(`navHint_${id}`))}</span></span>${icon("chevron", 18)}</a></li>`).join("")}</ul>`;
+}
+
+function visitCard(a) {
+  const d = new Date(`${a.date}T00:00`);
+  return `<article class="visit card">
+    <p class="cal" aria-hidden="true"><span>${esc(d.toLocaleDateString(loc(), { month: "short" }))}</span><strong>${d.getDate()}</strong></p>
+    <div class="visit-body">
+      <h3>${esc(a.doctor)}${a.specialty ? ` <small>${esc(a.specialty)}</small>` : ""}</h3>
+      <p>${esc(fmtDate(a.date, { weekday: "long", day: "numeric", month: "long" }))}, ${esc(fmtTime(a.time))}</p>
+      ${a.clinic ? `<p class="quiet">${esc(a.clinic)}</p>` : ""}
+      ${a.notes ? `<p class="notes">${esc(a.notes)}</p>` : ""}
+    </div>
+    <div class="row-actions">
+      <button class="icon-btn" data-action="ics" data-id="${a.id}" aria-label="${esc(t("addToCalendar"))}" title="${esc(t("addToCalendar"))}">${icon("download", 18)}</button>
+      <button class="icon-btn" data-action="open-visit" data-id="${a.id}" aria-label="${esc(t("edit"))}">${icon("pencil", 18)}</button>
+      <button class="icon-btn" data-action="del-visit" data-id="${a.id}" aria-label="${esc(t("delete"))}">${icon("trash", 18)}</button>
+    </div>
+  </article>`;
+}
+
+function viewVisits() {
+  const p = person();
+  const up = upcomingAppts(p);
+  const past = p.appts.filter((a) => !up.includes(a)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)).slice(0, 10);
+  return `${backLink()}${pageHead(t("nav_visits"), `<button class="btn" data-action="open-visit">${icon("plus")}${esc(t("addVisit"))}</button>`, esc(t("forName", { name: nameOf(p) })))}
+    <h2 class="sub-head">${esc(t("upcoming"))}</h2>
+    ${up.length ? `<div class="list">${up.map(visitCard).join("")}</div>` : emptyState(t("noVisits"))}
+    ${past.length ? `<h2 class="sub-head">${esc(t("past"))}</h2><div class="list past">${past.map(visitCard).join("")}</div>` : ""}`;
+}
+
+function reportCard(r) {
+  const flagged = r.results.filter((x) => FLAG_MARK[x.flag]);
+  return `<article class="report card">
+    <div class="card-head"><div><h3>${esc(r.title)}</h3><p class="quiet small">${esc([r.patient && t("reportFor", { name: r.patient }), r.date, r.lab].filter(Boolean).join(", "))}</p></div>
+      <button class="icon-btn" data-action="del-report" data-id="${r.id}" aria-label="${esc(`${t("delete")} ${r.title}`)}">${icon("trash", 18)}</button></div>
+    <p>${esc(r.summary)}</p>
+    ${r.results.length ? `<p class="${flagged.length ? "warn-text" : "ok-text"}">${esc(flagged.length ? t("needsAttention", { n: flagged.length }) : t("allInRange"))}</p>
+    <div class="table-wrap"><table><thead><tr><th scope="col">${esc(t("test"))}</th><th scope="col">${esc(t("result"))}</th><th scope="col">${esc(t("range"))}</th></tr></thead><tbody>
+      ${r.results.map((x) => `<tr class="${FLAG_MARK[x.flag] ? "flagged" : ""}"><th scope="row">${esc(x.test)}</th>
+        <td>${esc(x.value)} ${esc(x.unit)}${FLAG_MARK[x.flag] ? ` <span class="flag">${FLAG_MARK[x.flag]} ${esc(t(`flag_${x.flag}`))}</span>` : ""}</td><td>${esc(x.range)}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}
+  </article>`;
+}
+
+function viewReports() {
+  const p = person();
+  return `${backLink()}${pageHead(t("nav_reports"), `<label class="btn">${icon("upload")}${esc(t("addReport"))}<input type="file" class="sr-only" id="report-file" accept="${REPORT_TYPES.join(",")}"></label>`, esc(t("forName", { name: nameOf(p) })))}
+    ${p.reports.length ? `<div class="list">${p.reports.map(reportCard).join("")}</div>` : emptyState(t("noReports"))}`;
+}
+
+function viewFamily() {
+  return `${backLink()}${pageHead(t("nav_family"), `<button class="btn" data-action="open-person">${icon("plus")}${esc(t("addPerson"))}</button>`)}
+    <p class="quiet">${esc(t("familyHint"))}</p>
+    <ul class="family">${state.people.map((p) => `<li class="card person${p.id === state.activeId ? " active" : ""}">
+      ${cover(p, "lg")}
+      <div class="person-body"><h3>${esc(nameOf(p))}</h3><p class="quiet small">${esc([t(`rel_${p.relation}`), p.profile.age && t("ageN", { n: p.profile.age }), p.profile.blood].filter(Boolean).join(", "))}</p>
+        <p class="quiet small">${esc(t("countLine", { meds: p.meds.length, readings: p.vitals.length }))}</p></div>
+      <div class="person-actions">
+        ${p.id === state.activeId ? `<span class="badge lvl-ok">${esc(t("openNow"))}</span>` : `<button class="btn quiet small" data-action="switch" data-id="${p.id}">${esc(t("open"))}</button>`}
+        <button class="icon-btn" data-action="open-person" data-id="${p.id}" aria-label="${esc(`${t("edit")} ${nameOf(p)}`)}">${icon("pencil", 18)}</button>
+        ${state.people.length > 1 ? `<button class="icon-btn" data-action="del-person" data-id="${p.id}" aria-label="${esc(`${t("delete")} ${nameOf(p)}`)}">${icon("trash", 18)}</button>` : ""}
+      </div></li>`).join("")}</ul>`;
+}
+
+function idText(p) {
+  const pr = p.profile;
+  const meds = p.meds.filter((m) => isOngoing(m, todayKey()));
+  return [
+    `${t("medicalId")}: ${nameOf(p)}`, pr.age && `${t("age")}: ${pr.age}`, pr.blood && `${t("bloodGroup")}: ${pr.blood}`,
+    `${t("allergies")}: ${pr.allergies || t("noneKnown")}`, pr.conditions && `${t("conditions")}: ${pr.conditions}`,
+    meds.length && `${t("navMeds")}: ${meds.map((m) => `${m.name} ${m.strength}`.trim()).join(", ")}`,
+    pr.emergencyName && `${t("emergencyContact")}: ${pr.emergencyName} ${pr.emergencyPhone}`,
+    pr.doctorName && `${t("doctor")}: ${pr.doctorName} ${pr.doctorPhone}`,
+  ].filter(Boolean).join("\n");
+}
+
+const telLink = (num, label) => `<a href="tel:${esc(String(num).replace(/[^\d+]/g, ""))}">${esc(label)}</a>`;
+
+function viewId() {
+  const p = person();
+  const pr = p.profile;
+  const meds = p.meds.filter((m) => isOngoing(m, todayKey()));
+  const row = (label, value, cls = "") => `<div class="id-row ${cls}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+  return `${backLink()}${pageHead(t("medicalId"), `
+      <button class="btn quiet" data-action="copy-id">${icon("copy")}${esc(t("copy"))}</button>
+      <button class="btn quiet" data-action="print">${icon("printer")}${esc(t("print"))}</button>`)}
+    <article class="id-card printable" aria-labelledby="id-name">
+      <header>${cover(p, "lg")}<div><p class="quiet small">${esc(t("medicalId"))}</p><h2 id="id-name">${esc(nameOf(p))}</h2>
+        <p>${esc([pr.age && t("ageN", { n: pr.age }), pr.sex && t(pr.sex)].filter(Boolean).join(", "))}</p></div>
+        ${pr.blood ? `<p class="blood" aria-label="${esc(`${t("bloodGroup")} ${pr.blood}`)}">${esc(pr.blood)}</p>` : ""}</header>
+      <dl>
+        ${row(t("allergies"), esc(pr.allergies || t("noneKnown")), pr.allergies ? "alert" : "")}
+        ${row(t("conditions"), esc(pr.conditions || t("noneKnown")))}
+        ${row(t("navMeds"), meds.length ? esc(meds.map((m) => `${m.name} ${m.strength}`.trim()).join(", ")) : esc(t("noneKnown")))}
+        ${row(t("emergencyContact"), pr.emergencyName ? `${esc(pr.emergencyName)}${pr.emergencyPhone ? ` ${telLink(pr.emergencyPhone, pr.emergencyPhone)}` : ""}` : esc(t("notAdded")))}
+        ${row(t("doctor"), pr.doctorName ? `${esc(pr.doctorName)}${pr.doctorPhone ? ` ${telLink(pr.doctorPhone, pr.doctorPhone)}` : ""}` : esc(t("notAdded")))}
+      </dl>
+    </article>
+    <p class="quiet small">${esc(t("idHint"))}</p>
+    <button class="btn quiet" data-action="open-person" data-id="${p.id}">${icon("pencil")}${esc(t("editDetails"))}</button>`;
+}
+
+// A one-page printable summary to hand the doctor.
+function viewSummary() {
+  const p = person();
+  const pr = p.profile;
+  const key = todayKey();
+  const meds = p.meds.filter((m) => isOngoing(m, key));
+  const days = adherence(p.meds, p.taken, addDays(key, -1), 30).reduce((a, d) => [a[0] + d.done, a[1] + d.due], [0, 0]);
+  const rows = Object.keys(VITALS).map((type) => {
+    const tr = trend(p.vitals, type, 30);
+    if (!tr.main) return "";
+    const fmt = (k) => (type === "bp" ? `${Math.round(tr.main[k])}/${Math.round(tr.dia[k])}` : tr.main[k]);
+    const last = tr.list.at(-1);
+    return `<tr><th scope="row">${esc(t(type))} <small>${VITALS[type].unit}</small></th><td>${esc(fmt("avg"))}</td><td>${esc(fmt("min"))} to ${esc(fmt("max"))}</td>
+      <td>${esc(formatVital(last))} <small>${esc(fmtDate(todayKey(new Date(last.at))))}</small></td><td>${tr.inRange}/${tr.list.length}</td></tr>`;
+  }).join("");
+  const flagged = p.reports.slice(0, 5).flatMap((r) => r.results.filter((x) => FLAG_MARK[x.flag]).map((x) => ({ ...x, report: r })));
+  const next = upcomingAppts(p)[0];
+  return `${backLink()}${pageHead(t("nav_summary"), `<button class="btn" data-action="print">${icon("printer")}${esc(t("printSave"))}</button>`)}
+  <article class="summary printable">
+    <header><div><h2>${esc(t("summaryFor", { name: nameOf(p) }))}</h2>
+      <p>${esc([pr.age && t("ageN", { n: pr.age }), pr.sex && t(pr.sex), pr.blood && `${t("bloodGroup")} ${pr.blood}`].filter(Boolean).join(", "))}</p></div>
+      <p class="quiet small">${esc(t("madeOn", { date: new Date().toLocaleDateString(loc(), { day: "numeric", month: "long", year: "numeric" }) }))}</p></header>
+    <p><strong>${esc(t("allergies"))}:</strong> ${esc(pr.allergies || t("noneKnown"))}. <strong>${esc(t("conditions"))}:</strong> ${esc(pr.conditions || t("noneKnown"))}.</p>
+    <h3>${esc(t("navMeds"))}</h3>
+    ${meds.length ? `<table><thead><tr><th>${esc(t("medName"))}</th><th>${esc(t("pattern"))}</th><th>${esc(t("food"))}</th></tr></thead><tbody>${meds.map((m) =>
+      `<tr><th scope="row">${esc(`${m.name} ${m.strength}`.trim())}</th><td>${perDay(m) ? m.pattern.map(fmtNum).join("-") : esc(t("asNeeded"))}${m.days?.length ? ` (${esc(m.days.map((d) => weekday(d)).join(", "))})` : ""}</td><td>${esc(m.food === "anytime" ? t("anytime") : t(m.food))}</td></tr>`).join("")}</tbody></table>
+      ${days[1] ? `<p>${esc(t("adherence30", { pct: Math.round((days[0] / days[1]) * 100), done: days[0], due: days[1] }))}</p>` : ""}` : `<p>${esc(t("noMeds"))}</p>`}
+    <h3>${esc(t("readings30"))}</h3>
+    ${rows ? `<table><thead><tr><th></th><th>${esc(t("average"))}</th><th>${esc(t("rangeLowHigh"))}</th><th>${esc(t("latest"))}</th><th>${esc(t("inRangeShort"))}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p>${esc(t("noReadings"))}</p>`}
+    ${flagged.length ? `<h3>${esc(t("flaggedLabs"))}</h3><ul>${flagged.map((x) => `<li>${esc(`${x.test}: ${x.value} ${x.unit} ${FLAG_MARK[x.flag]} (${x.range})`)} <small>${esc([x.report.title, x.report.date].filter(Boolean).join(", "))}</small></li>`).join("")}</ul>` : ""}
+    ${next?.notes ? `<h3>${esc(t("questionsFor", { doctor: next.doctor }))}</h3><p class="pre">${esc(next.notes)}</p>` : ""}
+    <p class="quiet small">${esc(t("summaryFoot"))}</p>
+  </article>`;
+}
+
+function viewSettings() {
+  const s = state.settings;
+  const seg = (name, pairs, cur) => `<div class="seg" role="radiogroup">${pairs.map(([v, l]) =>
+    `<button type="button" role="radio" aria-checked="${cur === v}" data-action="${name}" data-v="${v}">${esc(l)}</button>`).join("")}</div>`;
+  return `${backLink()}${pageHead(t("nav_settings"))}
+  <section class="card"><h2>${esc(t("appearance"))}</h2>${seg("theme", [["system", t("themeSystem")], ["light", t("themeLight")], ["dark", t("themeDark")]], s.theme)}
+    <h2>${esc(t("textSize"))}</h2>${seg("textsize", [["normal", t("textNormal")], ["large", t("textLarge")]], s.textSize)}</section>
+  <form id="times-form" class="card"><h2>${esc(t("doseTimes"))}</h2><div class="row-3">
+    ${SLOTS.map((slot) => field(t(slot), `<input type="time" name="slot-${slot}" value="${esc(s.slotTimes[slot])}" required>`)).join("")}</div>
+    <button class="btn quiet">${esc(t("save"))}</button></form>
+  ${reminderCard()}
+  <section class="card"><h2>${esc(t("yourData"))}</h2><p class="quiet">${esc(t("privacy"))}</p>
+    <div class="btn-row">
+      <button class="btn quiet" data-action="export">${icon("download")}${esc(t("exportData"))}</button>
+      <label class="btn quiet">${icon("upload")}${esc(t("importData"))}<input type="file" id="import-file" class="sr-only" accept="application/json,.json"></label>
+      <button class="btn quiet danger-text" data-action="delete-all">${icon("trash")}${esc(t("deleteAll"))}</button>
+    </div></section>`;
+}
+
+function viewHelp() {
+  return `${backLink()}${pageHead(t("nav_help"))}
+    <div class="faq">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<details class="card"><summary><h2>${esc(t(`faq${n}q`))}</h2></summary><p>${esc(t(`faq${n}a`))}</p></details>`).join("")}</div>`;
+}
+
+const VIEWS = {
+  today: viewToday, meds: viewMeds, readings: viewReadings, ask: viewAsk, more: viewMore, check: viewCheck,
+  visits: viewVisits, reports: viewReports, family: viewFamily, id: viewId, summary: viewSummary, settings: viewSettings, help: viewHelp,
+};
+const TAB_OF = { check: "ask", visits: "more", reports: "more", family: "more", id: "more", summary: "more", settings: "more", help: "more" };
+const NAV = [["today", "today", "navToday"], ["meds", "pill", "navMeds"], ["readings", "activity", "navVitals"], ["ask", "chat", "navAsk"], ["more", "more", "navMore"]];
+
+// ---------- shell ----------
+
+function applySettings() {
+  const s = state.settings;
+  setLang(s.lang);
+  document.documentElement.lang = s.lang;
+  if (s.theme === "light" || s.theme === "dark") document.documentElement.dataset.theme = s.theme;
+  else delete document.documentElement.dataset.theme;
+  document.documentElement.dataset.text = s.textSize;
+}
+
+function render() {
+  applySettings();
+  const p = person();
+  $(".skip").textContent = t("skip");
+  $("#who").innerHTML = `${cover(p)}<span class="who-name">${esc(nameOf(p))}</span>${icon("chevron", 16)}`;
+  $("#who").setAttribute("aria-label", t("switchPerson", { name: nameOf(p) }));
+  $("#search-btn").setAttribute("aria-label", t("search"));
+  $("#search-btn").innerHTML = icon("search");
+  $(".sos").innerHTML = `${icon("phone", 18)}<span>${esc(t("sos"))}</span>`;
+  $(".sos").setAttribute("aria-label", t("sos"));
+  const tab = TAB_OF[view] || view;
+  $("#tabs").innerHTML = NAV.map(([id, ic, label]) =>
+    `<a href="#${id}"${id === tab ? ' aria-current="page"' : ""}>${icon(ic, 22)}<span>${esc(t(label))}</span></a>`).join("");
+  $("#main").innerHTML = VIEWS[view]();
+  if (view === "ask") $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
+}
+
+function route(focus = true) {
+  if ($("#sheet").open && !sheetLocked) $("#sheet").close();
+  const v = location.hash.slice(1);
+  view = VIEWS[v] ? v : "today";
+  render();
+  if (focus) {
+    $("#main").focus({ preventScroll: true });
+    if (view !== "ask") window.scrollTo(0, 0);
+  }
+}
+
+// ---------- sheets (forms in a bottom sheet / dialog) ----------
+
+let sheetSubmit = null;
+let sheetLocked = false;
+
+function openSheet(title, body, onSubmit, { submitLabel = t("save"), locked = false } = {}) {
+  const d = $("#sheet");
+  sheetSubmit = onSubmit;
+  sheetLocked = locked;
+  d.innerHTML = `<form class="sheet-form">
+    <header class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>
+      ${locked ? "" : `<button type="button" class="icon-btn" data-action="close-sheet" aria-label="${esc(t("close"))}">${icon("x")}</button>`}</header>
+    <div class="sheet-body">${body}</div>
+    ${onSubmit ? `<footer class="sheet-foot">
+      ${locked ? "" : `<button type="button" class="btn quiet" data-action="close-sheet">${esc(t("cancel"))}</button>`}
+      <button class="btn">${esc(submitLabel)}</button></footer>` : ""}
+  </form>`;
+  if (!d.open) d.showModal();
+  d.querySelector(".sheet-body :is(input:not([type=checkbox]):not([type=radio]), select, textarea)")?.focus();
+}
+
+function medFields(m, prefix = "") {
+  const n = (k) => `${prefix}${k}`;
+  return `${field(t("medName"), `<input name="${n("name")}" required value="${esc(m.name)}" autocomplete="off">`)}
+    ${field(t("strength"), `<input name="${n("strength")}" value="${esc(m.strength)}">`, t("strengthHint"))}
+    <fieldset><legend>${esc(t("pattern"))}</legend><p class="hint">${esc(t("patternHint"))}</p>
+      <div class="pattern-inputs">${SLOTS.map((s, i) => `<label><span>${esc(t(s))}</span>
+        <input type="number" name="${n(`p${i}`)}" min="0" max="10" step="0.5" inputmode="decimal" value="${esc(m.pattern?.[i] ?? 0)}" required></label>`)
+        .join('<span class="dash" aria-hidden="true">-</span>')}</div></fieldset>
+    ${field(t("food"), `<select name="${n("food")}">${options(["before", "after", "with", "anytime"].map((f) => [f, t(f)]), m.food)}</select>`)}`;
+}
+
+const medFromForm = (fd, prefix = "") => ({
+  pattern: [0, 1, 2].map((i) => Math.max(0, Number(fd.get(`${prefix}p${i}`)) || 0)),
+  name: fd.get(`${prefix}name`).trim(), strength: fd.get(`${prefix}strength`).trim(), food: fd.get(`${prefix}food`),
+});
+
+function openMed(id) {
+  const p = person();
+  const m = p.meds.find((x) => x.id === id) ?? { name: "", strength: "", pattern: [1, 0, 1], food: "after", start: todayKey(), end: "", stock: "", notes: "" };
+  openSheet(id ? t("editMed") : t("addMed"), `${medFields(m)}
+    <fieldset><legend>${esc(t("days"))}</legend><p class="hint">${esc(t("daysHint"))}</p>
+      <div class="chips">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label class="chip"><input type="checkbox" name="days" value="${d}"${!m.days?.length || m.days.includes(d) ? " checked" : ""}><span>${esc(weekday(d))}</span></label>`).join("")}</div></fieldset>
+    <div class="row-2">
+      ${field(t("startDate"), `<input type="date" name="start" value="${esc(m.start)}" required>`)}
+      ${field(t("endDate"), `<input type="date" name="end" value="${esc(m.end)}" min="${esc(m.start)}">`, t("endHint"))}
+    </div>
+    ${field(t("stock"), `<input type="number" name="stock" min="0" max="9999" inputmode="numeric" value="${esc(m.stock)}">`, t("stockHint"))}
+    ${field(t("notes"), `<input name="notes" value="${esc(m.notes)}">`)}`,
+  (fd) => {
+    const days = fd.getAll("days").map(Number);
+    const item = {
+      ...m, ...medFromForm(fd), id: m.id ?? uid(), color: m.color ?? PILL_COLORS[p.meds.length % PILL_COLORS.length],
+      days: days.length === 7 ? [] : days, start: fd.get("start"), end: fd.get("end"),
+      stock: empty(fd.get("stock")) ? "" : Number(fd.get("stock")), notes: fd.get("notes").trim(),
+    };
+    const i = p.meds.findIndex((x) => x.id === item.id);
+    i >= 0 ? (p.meds[i] = item) : p.meds.push(item);
+  });
+}
+
+const vitalFields = (type) => {
+  const num = (name, label, min, max, step = 1) =>
+    field(label, `<input type="number" name="${name}" min="${min}" max="${max}" step="${step}" inputmode="decimal" required>`);
+  const unit = VITALS[type].unit;
+  switch (type) {
+    case "bp": return `<div class="row-2">${num("sys", `${t("systolic")} (${unit})`, 50, 260)}${num("dia", `${t("diastolic")} (${unit})`, 30, 160)}</div>`;
+    case "sugar": return num("value", `${t("value")} (${unit})`, 20, 600) + field(t("sugarWhen"), `<select name="context">${options(["fasting", "afterMeal", "random"].map((c) => [c, t(c)]), "fasting")}</select>`);
+    case "weight": return num("value", `${t("value")} (${unit})`, 2, 300, 0.1);
+    case "pulse": return num("value", `${t("value")} (${unit})`, 20, 250);
+    case "spo2": return num("value", `${t("value")} (${unit})`, 50, 100);
+    case "temp": return num("value", `${t("value")} (°F / °C)`, 30, 110, 0.1);
+  }
+};
+
+function openVital(type = "bp") {
+  const now = new Date();
+  const local = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  openSheet(t("logReading"), `
+    ${field(t("type"), `<select name="type" data-action="vital-type">${options(Object.keys(VITALS).map((k) => [k, t(k)]), type)}</select>`)}
+    <div class="vital-fields">${vitalFields(type)}</div>
+    ${field(t("when"), `<input type="datetime-local" name="at" value="${local}" max="${local}" required>`)}`,
+  (fd) => {
+    const type = fd.get("type");
+    const values = Object.fromEntries(VITALS[type].fields.map((f) => [f, Number(fd.get(f))]));
+    if (type === "temp") values.value = toFahrenheit(values.value);
+    const v = { id: uid(), type, values, context: fd.get("context") || "", at: new Date(fd.get("at")).toISOString() };
+    person().vitals.push(v);
+    const advice = adviceKey(v);
+    if (advice) setTimeout(() => openEmergency(false, t(advice)));
+  });
+}
+
+function openVisit(id) {
+  const p = person();
+  const a = p.appts.find((x) => x.id === id) ?? { doctor: p.profile.doctorName || "", specialty: "", clinic: "", date: "", time: "10:00", notes: "" };
+  openSheet(id ? t("edit") : t("addVisit"), `
+    ${field(t("doctor"), `<input name="doctor" required value="${esc(a.doctor)}">`)}
+    ${field(t("specialty"), `<input name="specialty" value="${esc(a.specialty)}">`)}
+    ${field(t("clinic"), `<input name="clinic" value="${esc(a.clinic)}">`)}
+    <div class="row-2">${field(t("date"), `<input type="date" name="date" required value="${esc(a.date)}">`)}${field(t("time"), `<input type="time" name="time" required value="${esc(a.time)}">`)}</div>
+    ${field(t("visitNotes"), `<textarea name="notes" rows="3">${esc(a.notes)}</textarea>`)}`,
+  (fd) => {
+    const item = { id: a.id ?? uid(), ...Object.fromEntries(["doctor", "specialty", "clinic", "date", "time", "notes"].map((k) => [k, fd.get(k).trim()])) };
+    const i = p.appts.findIndex((x) => x.id === item.id);
+    i >= 0 ? (p.appts[i] = item) : p.appts.push(item);
+  });
+}
+
+function openPerson(id) {
+  const p = state.people.find((x) => x.id === id) ?? blankPerson("", "mother");
+  const pr = p.profile;
+  openSheet(id ? t("editDetails") : t("addPerson"), `
+    <div class="row-2">${field(t("personName"), `<input name="name" required value="${esc(p.name)}" autocomplete="off">`)}
+      ${field(t("relation"), `<select name="relation">${options(RELATIONS.map((r) => [r, t(`rel_${r}`)]), p.relation)}</select>`)}</div>
+    <div class="row-3">${field(t("age"), `<input name="age" type="number" min="0" max="120" inputmode="numeric" value="${esc(pr.age)}">`)}
+      ${field(t("sex"), `<select name="sex"><option value=""></option>${options([["female", t("female")], ["male", t("male")], ["other", t("other")]], pr.sex)}</select>`)}
+      ${field(t("bloodGroup"), `<select name="blood">${options(BLOOD.map((b) => [b, b || t("unknown")]), pr.blood)}</select>`)}</div>
+    ${field(t("conditions"), `<input name="conditions" value="${esc(pr.conditions)}">`, t("conditionsHint"))}
+    ${field(t("allergies"), `<input name="allergies" value="${esc(pr.allergies)}">`, t("allergiesHint"))}
+    <div class="row-2">${field(t("emergencyContact"), `<input name="emergencyName" value="${esc(pr.emergencyName)}" autocomplete="off">`)}
+      ${field(t("phone"), `<input name="emergencyPhone" type="tel" inputmode="tel" value="${esc(pr.emergencyPhone)}">`)}</div>
+    <div class="row-2">${field(t("doctor"), `<input name="doctorName" value="${esc(pr.doctorName)}">`)}
+      ${field(t("phone"), `<input name="doctorPhone" type="tel" inputmode="tel" value="${esc(pr.doctorPhone)}">`)}</div>`,
+  (fd) => {
+    const g = (k) => String(fd.get(k) ?? "").trim();
+    const item = {
+      ...p, name: g("name"), relation: g("relation"),
+      profile: Object.fromEntries(Object.keys(pr).map((k) => [k, g(k)])),
+      color: p.color ?? ["#B98A5C", "#8E9B6A", "#6F8FAF", "#B5767A", "#9A8458"][state.people.length % 5],
+    };
+    const i = state.people.findIndex((x) => x.id === item.id);
+    if (i >= 0) state.people[i] = item;
+    else {
+      state.people.push(item);
+      state.activeId = item.id;
+    }
+  });
+}
+
+function openWho() {
+  openSheet(t("whoseNotebook"), `<ul class="who-list">${state.people.map((p) => `<li><button type="button" class="who-row${p.id === state.activeId ? " active" : ""}" data-action="switch" data-id="${p.id}" aria-current="${p.id === state.activeId}">
+      ${cover(p)}<span><strong>${esc(nameOf(p))}</strong><span class="quiet small">${esc(t(`rel_${p.relation}`))}</span></span>${p.id === state.activeId ? icon("check") : ""}</button></li>`).join("")}</ul>
+    <button type="button" class="btn quiet" data-action="open-person">${icon("plus")}${esc(t("addPerson"))}</button>`, null);
+}
+
+function openSearch() {
+  openSheet(t("search"), `${field(t("searchHint"), `<input type="search" id="search-q" autocomplete="off">`)}<div id="search-results" aria-live="polite"></div>`, null);
+}
+
+function runSearch(q) {
+  q = q.trim().toLowerCase();
+  const out = [];
+  if (q.length >= 2) {
+    for (const p of state.people) {
+      const hit = (s) => String(s || "").toLowerCase().includes(q);
+      for (const m of p.meds) if (hit(m.name) || hit(m.notes)) out.push([p, "meds", `${m.name} ${m.strength}`, t("navMeds")]);
+      for (const r of p.reports) {
+        if (hit(r.title) || hit(r.summary)) out.push([p, "reports", r.title, t("nav_reports")]);
+        for (const x of r.results) if (hit(x.test)) out.push([p, "reports", `${x.test}: ${x.value} ${x.unit}`, r.title]);
+      }
+      for (const a of p.appts) if (hit(a.doctor) || hit(a.clinic) || hit(a.notes)) out.push([p, "visits", `${a.doctor}, ${fmtDate(a.date)}`, t("nav_visits")]);
+    }
+  }
+  $("#search-results").innerHTML = q.length < 2 ? "" : out.length
+    ? `<ul class="results">${out.slice(0, 30).map(([p, to, title, where]) => `<li><button type="button" data-action="go" data-id="${p.id}" data-to="${to}">
+        <strong>${esc(title)}</strong><span class="quiet small">${esc(`${nameOf(p)}, ${where}`)}</span></button></li>`).join("")}</ul>`
+    : `<p class="quiet">${esc(t("noResults"))}</p>`;
+}
+
+function openWelcome() {
+  const p = person();
+  openSheet(t("welcomeTitle"), `
+    <p>${esc(t("welcomeBody"))}</p>
+    <div class="seg" role="radiogroup" aria-label="${esc(t("language"))}">${[["en", "English"], ["kn", "ಕನ್ನಡ"], ["hi", "हिन्दी"]].map(([v, l]) =>
+      `<button type="button" role="radio" lang="${v}" aria-checked="${state.settings.lang === v}" data-action="welcome-lang" data-lang="${v}">${l}</button>`).join("")}</div>
+    <h3>${esc(t("firstWho"))}</h3>
+    <div class="row-2">${field(t("personName"), `<input name="name" value="${esc(p.name)}" autocomplete="off" required>`)}
+      ${field(t("relation"), `<select name="relation">${options(RELATIONS.map((r) => [r, t(`rel_${r}`)]), p.relation === "self" && !p.name ? "mother" : p.relation)}</select>`)}</div>
+    <p class="privacy">${esc(t("privacy"))}</p>`,
+  (fd) => {
+    p.name = fd.get("name").trim();
+    p.relation = fd.get("relation");
+    state.settings.consent = true;
+  }, { submitLabel: t("agree"), locked: true });
+}
+
+function openEmergency(mental = true, message = "") {
+  const p = person();
+  const pr = p.profile;
+  const d = $("#emergency");
+  d.innerHTML = `<h2 id="em-title">${esc(t("emergencyTitle"))}</h2><p>${esc(message || t("emergencyBody"))}</p>
+    ${callLinks(mental)}
+    <div class="em-id"><p class="quiet small">${esc(t("forParamedics", { name: nameOf(p) }))}</p>
+      <p>${esc([pr.age && t("ageN", { n: pr.age }), pr.blood && `${t("bloodGroup")} ${pr.blood}`, `${t("allergies")}: ${pr.allergies || t("noneKnown")}`].filter(Boolean).join(", "))}</p>
+      ${pr.emergencyPhone ? `<a class="call" href="tel:${esc(pr.emergencyPhone.replace(/[^\d+]/g, ""))}">${icon("phone")}${esc(`${pr.emergencyName || t("emergencyContact")} ${pr.emergencyPhone}`)}</a>` : ""}</div>
+    <button type="button" class="btn quiet" data-action="close-emergency">${esc(t("close"))}</button>`;
+  if (!d.open) d.showModal();
+}
+
+// ---------- prescription photo to medicines ----------
+
+async function scanPrescription(file) {
+  if (!file || busy) return;
+  busy = true;
+  openSheet(t("scanRx"), `<div class="skeleton" aria-busy="true"><span></span><span></span><span></span></div><p class="quiet">${esc(t("readingRx"))}</p>`, null);
+  try {
+    const json = await postJson("/api/prescription", { ...(await readFile(file)), lang: state.settings.lang });
+    busy = false;
+    if (!json.is_prescription || !json.medicines?.length) {
+      $("#sheet").close();
+      return toast(t("notRx"));
+    }
+    const list = json.medicines.map((m) => ({ name: m.name, strength: m.strength, pattern: m.as_needed ? [0, 0, 0] : m.pattern, food: m.food, days: m.days }));
+    openSheet(t("checkRx"), `<p class="note">${icon("alert", 18)}<span>${esc(t("checkRxHint"))}</span></p>
+      ${list.map((m, i) => `<fieldset class="rx-item"><legend><label class="chip"><input type="checkbox" name="keep" value="${i}" checked><span>${esc(t("addThis"))}</span></label></legend>
+        ${medFields(m, `m${i}-`)}
+        ${field(t("forDays"), `<input type="number" name="m${i}-days" min="0" max="365" inputmode="numeric" value="${esc(m.days || "")}">`, t("forDaysHint"))}</fieldset>`).join("")}`,
+    (fd) => {
+      const p = person();
+      const start = todayKey();
+      for (const i of fd.getAll("keep")) {
+        const n = Number(fd.get(`m${i}-days`));
+        p.meds.push({
+          ...medFromForm(fd, `m${i}-`), id: uid(), color: PILL_COLORS[p.meds.length % PILL_COLORS.length],
+          days: [], start, end: n > 0 ? addDays(start, n - 1) : "", stock: "", notes: t("fromRx", { date: json.date || fmtDate(start) }),
+        });
+      }
+      location.hash = "#meds";
+    }, { submitLabel: t("addSelected") });
+  } catch (err) {
+    busy = false;
+    $("#sheet").close();
+    toast(errText(err.message));
+  }
+}
+
+// ---------- calendar file, data restore, reminders ----------
+
+function downloadIcs(a) {
+  const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const text = (s) => String(s || "").replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\n/g, "\\n");
+  const start = new Date(`${a.date}T${a.time}`);
+  const alarm = (trigger) => ["BEGIN:VALARM", `TRIGGER:${trigger}`, "ACTION:DISPLAY", `DESCRIPTION:${text(a.doctor)}`, "END:VALARM"];
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Kshema//EN", "BEGIN:VEVENT", `UID:${a.id}@kshema`, `DTSTAMP:${stamp(new Date())}`,
+    `DTSTART:${stamp(start)}`, `DTEND:${stamp(new Date(start.getTime() + 30 * 6e4))}`, `SUMMARY:${text(a.doctor + (a.specialty ? ` (${a.specialty})` : ""))}`,
+    `LOCATION:${text(a.clinic)}`, `DESCRIPTION:${text(a.notes)}`, ...alarm("-P1D"), ...alarm("-PT1H"), "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  download(`visit-${a.date}.ics`, ics, "text/calendar");
+}
+
+// Restore a file made by "Download my data". Rendering escapes every field, so a tampered
+// file can't inject markup; it is checked only for the right shape.
+async function restore(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const lists = ["meds", "vitals", "appts", "reports", "chat"];
+    const bad = (o) => typeof o !== "object" || !o || lists.some((k) => k in o && !Array.isArray(o[k]));
+    if (bad(data) || (data.people && (!Array.isArray(data.people) || data.people.some(bad)))) throw new Error();
+    if (!(await confirmDialog(t("importConfirm"), { okLabel: t("importData"), danger: false }))) return;
+    state = normalize(data);
+    save();
+    render();
+    toast(t("importDone"));
+  } catch {
+    toast(t("importBad"));
+  }
+}
+
+// shortcut: browser notifications only fire while a Kshema tab is open; the app version
+// should use native scheduled notifications. Calendar files (.ics) cover visits.
 function checkReminders() {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   let fired = false;
-  for (const r of dueReminders({ meds: state.meds, taken: state.taken, appts: state.appts, slotTimes: state.settings.slotTimes })) {
-    if (state.notified[r.key]) continue;
-    state.notified[r.key] = Date.now();
-    fired = true;
-    const [title, body] = r.kind === "dose"
-      ? [t("remindDose", { name: r.med.name }), t("remindDoseBody", {
-          slot: t(r.slot), dose: t("tablets", { n: fmtNum(r.med.pattern[SLOTS.indexOf(r.slot)]) }),
-          food: r.med.food === "anytime" ? "" : t(r.med.food),
-        })]
-      : [t("remindVisit", { doctor: r.appt.doctor }), t("remindVisitBody", {
-          when: r.lead === 1 ? t("inAnHour") : `${fmtDate(r.appt.date)} ${fmtTime(r.appt.time)}`,
-          clinic: r.appt.clinic,
-        })];
-    new Notification(title, { body, icon: "icon.svg", tag: r.key });
+  for (const p of state.people) {
+    for (const r of dueReminders({ meds: p.meds, taken: p.taken, appts: p.appts, slotTimes: state.settings.slotTimes })) {
+      const key = `${p.id}:${r.key}`;
+      if (state.notified[key]) continue;
+      state.notified[key] = Date.now();
+      fired = true;
+      const who = nameOf(p);
+      const [title, body] = r.kind === "dose"
+        ? [`${who}: ${t("remindDose", { name: r.med.name })}`, t("remindDoseBody", { slot: t(r.slot), dose: t("tablets", { n: fmtNum(r.med.pattern[SLOTS.indexOf(r.slot)]) }), food: r.med.food === "anytime" ? "" : t(r.med.food) })]
+        : [`${who}: ${t("remindVisit", { doctor: r.appt.doctor })}`, t("remindVisitBody", { when: r.lead === 1 ? t("inAnHour") : `${fmtDate(r.appt.date)} ${fmtTime(r.appt.time)}`, clinic: r.appt.clinic })];
+      new Notification(title, { body, icon: "icon.svg", tag: key });
+    }
   }
   if (fired) save();
 }
 
 // ---------- events ----------
 
-function confirmThen(msg, fn) {
-  if (confirm(msg)) {
+async function confirmThen(msg, fn) {
+  if (await confirmDialog(msg)) {
     fn();
     save();
     render();
+  }
+}
+
+function toggleDose(id, slot) {
+  const p = person();
+  const key = todayKey();
+  const day = (p.taken[key] ||= {});
+  const m = p.meds.find((x) => x.id === id);
+  if (!m) return;
+  const n = Number(m.pattern[SLOTS.indexOf(slot)]);
+  const k = `${id}:${slot}`;
+  const tracked = !empty(m.stock);
+  if (day[k]) {
+    delete day[k];
+    if (tracked) m.stock += n;
+  } else {
+    day[k] = Date.now();
+    justTicked = k;
+    if (tracked) m.stock = Math.max(0, m.stock - n);
   }
 }
 
@@ -883,45 +1161,72 @@ document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.tagName === "SELECT") return;
   const { action, id } = el.dataset;
+  const p = person();
   switch (action) {
     case "sos": return openEmergency(true);
+    case "who": return openWho();
+    case "search": return openSearch();
     case "close-emergency": return $("#emergency").close();
     case "close-sheet": return $("#sheet").close();
     case "open-med": return openMed(id);
     case "open-vital": return openVital(el.dataset.type);
     case "open-visit": return openVisit(id);
+    case "open-person": return openPerson(id);
     case "toggle-dose": {
-      const key = todayKey();
-      const slot = el.dataset.slot;
-      const day = (state.taken[key] ||= {});
-      const m = state.meds.find((x) => x.id === id);
-      const n = Number(m.pattern[SLOTS.indexOf(slot)]);
-      const k = `${id}:${slot}`;
-      const tracked = !empty(m.stock);
-      if (day[k]) {
-        delete day[k];
-        if (tracked) m.stock += n;
-      } else {
-        day[k] = Date.now();
-        if (tracked) m.stock = Math.max(0, m.stock - n);
-      }
+      toggleDose(id, el.dataset.slot);
       save();
       render();
-      return $(`[data-action="toggle-dose"][data-id="${id}"][data-slot="${slot}"]`)?.focus();
+      return $(`[data-action="toggle-dose"][data-id="${id}"][data-slot="${el.dataset.slot}"]`)?.focus();
     }
-    case "del-med": return confirmThen(t("confirmDelete"), () => (state.meds = state.meds.filter((m) => m.id !== id)));
-    case "del-vital": return confirmThen(t("confirmDelete"), () => (state.vitals = state.vitals.filter((v) => v.id !== id)));
-    case "del-visit": return confirmThen(t("confirmDelete"), () => (state.appts = state.appts.filter((a) => a.id !== id)));
-    case "del-report": return confirmThen(t("confirmDelete"), () => (state.reports = state.reports.filter((r) => r.id !== id)));
-    case "ics": return downloadIcs(state.appts.find((a) => a.id === id));
+    case "take-slot": {
+      const key = todayKey();
+      const s = SLOTS.indexOf(el.dataset.slot);
+      for (const m of p.meds.filter((x) => isActiveOn(x, key) && Number(x.pattern[s]) > 0 && !p.taken[key]?.[`${x.id}:${el.dataset.slot}`])) toggleDose(m.id, el.dataset.slot);
+      save();
+      return render();
+    }
+    case "switch": {
+      state.activeId = id;
+      save();
+      if ($("#sheet").open) $("#sheet").close();
+      render();
+      return toast(t("nowShowing", { name: nameOf(person()) }));
+    }
+    case "go": {
+      state.activeId = id;
+      save();
+      $("#sheet").close();
+      location.hash = `#${el.dataset.to}`;
+      return render();
+    }
+    case "range":
+      range = Number(el.dataset.days);
+      return render();
+    case "del-med": return confirmThen(t("confirmDelete"), () => (p.meds = p.meds.filter((m) => m.id !== id)));
+    case "del-vital": return confirmThen(t("confirmDelete"), () => (p.vitals = p.vitals.filter((v) => v.id !== id)));
+    case "del-visit": return confirmThen(t("confirmDelete"), () => (p.appts = p.appts.filter((a) => a.id !== id)));
+    case "del-report": return confirmThen(t("confirmDelete"), () => (p.reports = p.reports.filter((r) => r.id !== id)));
+    case "del-person": {
+      const who = state.people.find((x) => x.id === id);
+      return confirmThen(t("deletePersonConfirm", { name: nameOf(who) }), () => {
+        state.people = state.people.filter((x) => x.id !== id);
+        if (state.activeId === id) state.activeId = state.people[0].id;
+      });
+    }
+    case "ics": return downloadIcs(p.appts.find((a) => a.id === id));
     case "suggest": return ask(el.dataset.text);
-    case "clear-chat": return confirmThen(t("confirmDelete"), () => (state.chat = []));
+    case "clear-chat": return confirmThen(t("confirmClear"), () => (p.chat = []));
+    case "mic": return toggleMic();
+    case "speak": return speak(Number(el.dataset.i));
+    case "copy-id":
+      await navigator.clipboard.writeText(idText(p)).then(() => toast(t("copied")), () => toast(t("copyFailed")));
+      return;
+    case "print": return window.print();
     case "enable-reminders":
       await Notification.requestPermission();
       checkReminders();
       return render();
-    case "export":
-      return download(`kshema-${todayKey()}.json`, JSON.stringify(state, null, 2), "application/json");
+    case "export": return download(`kshema-${todayKey()}.json`, JSON.stringify(state, null, 2), "application/json");
     case "delete-all":
       return confirmThen(t("deleteAllConfirm"), () => {
         const lang = state.settings.lang;
@@ -930,59 +1235,60 @@ document.addEventListener("click", async (e) => {
         state.settings.lang = lang;
         setTimeout(openWelcome);
       });
+    case "lang":
+    case "welcome-lang":
+      state.settings.lang = el.dataset.lang;
+      save();
+      render();
+      if (action === "welcome-lang") openWelcome();
+      return;
+    case "theme":
+      state.settings.theme = el.dataset.v;
+      save();
+      return render();
+    case "textsize":
+      state.settings.textSize = el.dataset.v;
+      save();
+      return render();
   }
 });
 
 document.addEventListener("change", (e) => {
   const el = e.target;
-  if (el.id === "lang") {
-    state.settings.lang = el.value;
-    save();
-    render();
-  } else if (el.dataset.action === "welcome-lang") {
-    state.settings.lang = el.value;
-    render();
-    openWelcome();
-    $('#sheet select[name="lang"]').focus();
-  } else if (el.name === "days" && !el.form.querySelector('[name="days"]:checked')) {
-    el.checked = true; // a medicine needs at least one day
-  } else if (el.name === "start" && el.form?.end) {
-    el.form.end.min = el.value; // last day can't be before the first
-  } else if (el.dataset.action === "vital-type") {
-    $("#sheet .vital-fields").innerHTML = vitalFields(el.value);
-  } else if (el.name === "theme") {
-    state.settings.theme = el.value;
-    save();
-    applyTheme();
-  } else if (el.id === "import-file") {
-    restore(el.files[0]);
-  } else if (el.name === "sys" || el.name === "dia") {
+  if (el.dataset.action === "vital-type") $("#sheet .vital-fields").innerHTML = vitalFields(el.value);
+  else if (el.name === "days" && !el.form.querySelector('[name="days"]:checked')) el.checked = true; // a medicine needs a day
+  else if (el.name === "start" && el.form?.end) el.form.end.min = el.value;
+  else if (el.name === "sys" || el.name === "dia") {
     const f = el.form;
     f.dia.setCustomValidity(f.sys.value && f.dia.value && +f.sys.value <= +f.dia.value ? t("bpOrder") : "");
-  } else if (el.id === "report-file") {
-    attachReport(el.files[0]);
-  }
+  } else if (el.id === "report-file") attachReport(el.files[0]);
+  else if (el.id === "rx-file") scanPrescription(el.files[0]);
+  else if (el.id === "import-file") restore(el.files[0]);
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "search-q") runSearch(e.target.value);
 });
 
 document.addEventListener("submit", (e) => {
   const form = e.target;
   e.preventDefault();
   if (form.closest("#sheet")) {
-    sheetSubmit(new FormData(form));
+    sheetSubmit?.(new FormData(form));
     $("#sheet").close();
     save();
     render();
-    $("#main").focus({ preventScroll: true }); // the button that opened the form was re-rendered
+    $("#main").focus({ preventScroll: true });
   } else if (form.id === "composer") {
     const text = form.msg.value;
     form.msg.value = "";
+    listening?.stop();
     ask(text);
-  } else if (form.id === "profile-form") {
+  } else if (form.id === "check-form") submitCheck(new FormData(form));
+  else if (form.id === "times-form") {
     const fd = new FormData(form);
-    for (const k of Object.keys(state.profile)) state.profile[k] = String(fd.get(k) ?? "").trim();
     for (const slot of SLOTS) state.settings.slotTimes[slot] = fd.get(`slot-${slot}`);
     save();
-    render();
     toast(t("profileSaved"));
   }
 });
@@ -1000,13 +1306,14 @@ window.addEventListener("hashchange", () => route());
 
 prune();
 route(false);
+if (!state.settings.consent) openWelcome();
 fetch("/api/info")
   .then((r) => r.json())
   .then(({ provider }) => {
     aiProvider = provider;
     if (view === "ask") render();
   })
-  .catch(() => {}); // notice is optional; the page works without it
-if (!state.settings.consent) openWelcome();
+  .catch(() => {}); // offline: the notice is optional
 setInterval(checkReminders, 30_000);
 checkReminders();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

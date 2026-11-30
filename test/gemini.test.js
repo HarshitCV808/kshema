@@ -39,6 +39,19 @@ test("Gemini errors become codes the page understands", async () => {
   await assert.rejects(geminiJson("x", { schema: {} }), { code: "missing_key" });
 });
 
+test("an overloaded model falls back to the lighter one", async () => {
+  const urls = [];
+  const replies = [new Response('{"error":{"status":"UNAVAILABLE"}}', { status: 503 }),
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }), { status: 200 })];
+  globalThis.fetch = async (url) => (urls.push(url), replies.shift());
+  assert.deepEqual(await geminiJson("x", { schema: {} }), { ok: true });
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /gemini-3\.6-flash:/);
+  assert.match(urls[1], /gemini-3\.5-flash-lite:/);
+  fakeFetch(503, "busy"); // both overloaded: the page is told to try again
+  await assert.rejects(geminiJson("x", { schema: {} }), { code: "busy" });
+});
+
 test("rate limit: 20 AI requests per visitor per 10 minutes", () => {
   const t = 1_000_000;
   for (let i = 0; i < 20; i++) assert.ok(allowRequest("1.2.3.4", t + i));
