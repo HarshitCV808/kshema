@@ -2,15 +2,24 @@
 // in the `records` table, which row-level security limits to its owner. Used only when the server
 // reports a project (SUPABASE_URL and SUPABASE_ANON_KEY; the anon key is public by design).
 const SESSION = "kshema.session";
+const CONFIG = "kshema.cloud"; // the project address, remembered so the app knows about accounts offline
 let cfg = null;
 let session = null;
+// Read at load, not after the server answers, so a change made in the first moments (or offline) is still
+// marked for upload.
+try {
+  session = JSON.parse(localStorage.getItem(SESSION));
+  cfg = JSON.parse(localStorage.getItem(CONFIG));
+} catch {
+  session = cfg = null;
+}
 
+// info: the server's /api/info answer, or {} when it couldn't be reached (then the remembered project stays).
 export function initCloud(info) {
-  cfg = info?.supabase?.url && info.supabase.anonKey ? info.supabase : null;
-  try {
-    session = JSON.parse(localStorage.getItem(SESSION));
-  } catch {
-    session = null;
+  if (info && "supabase" in info) {
+    cfg = info.supabase?.url && info.supabase.anonKey ? info.supabase : null;
+    if (cfg) localStorage.setItem(CONFIG, JSON.stringify(cfg));
+    else localStorage.removeItem(CONFIG);
   }
   return !!cfg;
 }

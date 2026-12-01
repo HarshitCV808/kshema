@@ -90,6 +90,22 @@ await check("guest mode keeps working without an account", async () => {
   await p.waitForTimeout(800);
   ok(!(await sheet(p).isVisible()), "sign-in shown again to a guest");
 });
+await check("signing out offline keeps changes the account hasn't received", async () => {
+  await phone.goto(SITE + "#meds");
+  await phone.context().setOffline(true);
+  await phone.locator('.page-head [data-action="open-med"]').click();
+  await phone.fill("#sheet [name=name]", "Offline pill");
+  await phone.fill("#sheet [name=p0]", "1");
+  await phone.locator("#sheet .sheet-foot .btn").last().click();
+  await phone.evaluate(() => (location.hash = "#settings"));
+  await phone.getByRole("button", { name: "Sign out" }).click();
+  await phone.locator('#confirm button[value="yes"]').click();
+  await phone.waitForTimeout(500);
+  ok((await records(phone))?.people?.[0]?.meds?.some((m) => m.name === "Offline pill"), "offline change erased by sign-out");
+  await phone.context().setOffline(false);
+  await phone.evaluate(() => dispatchEvent(new Event("online")));
+  await phone.waitForFunction(() => !localStorage.getItem("kshema.unsynced"), null, { timeout: 10000 });
+});
 await check("sign out clears the phone and returns to sign-in", async () => {
   await phone.goto(SITE + "#settings");
   await phone.getByRole("button", { name: "Sign out" }).click();

@@ -77,7 +77,7 @@ function save() {
   } catch {
     toast(t("storageFull"));
   }
-  if (cloudReady() && currentUser()) queuePush();
+  if (currentUser()) queuePush(); // even before the server has answered, so no change misses the upload
 }
 
 // ---------- account sync: this browser keeps a copy, the account keeps the master ----------
@@ -96,7 +96,7 @@ function queuePush() {
 
 async function flushPush() {
   clearTimeout(pushTimer);
-  if (!unsynced || !currentUser()) return;
+  if (!unsynced || !currentUser() || !cloudReady()) return;
   try {
     localStorage.setItem(SYNCED, await push(state));
     unsynced = false;
@@ -192,6 +192,8 @@ async function leaveAccount(wipeIt) {
   } catch (e) {
     return toast(errText(e.message));
   }
+  // flushPush keeps failures to itself; signing out now would erase changes the account never got.
+  if (!wipeIt && unsynced) return toast(errText(navigator.onLine ? "sync_failed" : "offline"));
   await signOut();
   const lang = state.settings.lang;
   localStorage.removeItem(KEY);
@@ -671,7 +673,8 @@ async function ask(text) {
 async function readFile(file) {
   if (!REPORT_TYPES.includes(file.type)) throw new Error("bad_file");
   const pdf = file.type === "application/pdf";
-  if (file.size > (pdf ? 8 : 25) * 1024 * 1024) throw new Error("too_large");
+  // The online host takes requests up to 4.5 MB and base64 adds a third, so PDFs stop at 3 MB.
+  if (file.size > (pdf ? 3 : 25) * 1024 * 1024) throw new Error("too_large");
   const upload = pdf ? file : await shrinkImage(file).catch(() => Promise.reject(new Error("bad_file")));
   return { mediaType: upload.type, data: await toBase64(upload) };
 }
@@ -1594,7 +1597,7 @@ async function start() {
   const info = await fetch("/api/info").then((r) => r.json()).catch(() => ({})); // offline: no AI and no account check
   if (info.provider) aiProvider = info.provider;
   initCloud(info);
-  if (cloudReady() && currentUser()) await syncDown().catch((e) => toast(errText(e.message)));
+  if (cloudReady() && currentUser()) await syncDown().catch((e) => e.message !== "offline" && toast(errText(e.message)));
   else if (cloudReady() && !state.settings.guest) return openSignIn();
   if (!state.settings.consent) openWelcome();
   if (["ask", "settings", "privacy"].includes(view)) render();

@@ -156,7 +156,7 @@ export const toBase64 = (file) =>
 export async function shrinkImage(file) {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-  if (scale === 1 && file.size < 4e6) return file;
+  if (scale === 1 && file.size < 3e6) return file; // under the host's 4.5 MB limit once base64-encoded
   const canvas = Object.assign(document.createElement("canvas"), {
     width: Math.round(bmp.width * scale),
     height: Math.round(bmp.height * scale),
