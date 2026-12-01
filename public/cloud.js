@@ -114,11 +114,12 @@ async function rest(method, query = "", body, retried = false) {
       apikey: cfg.anonKey,
       authorization: `Bearer ${await token(retried)}`,
       "content-type": "application/json",
-      prefer: "resolution=merge-duplicates,return=minimal",
+      prefer: "return=representation",
     },
     body: body && JSON.stringify(body),
   });
   if (r.status === 401 && !retried) return rest(method, query, body, true);
+  if (r.status === 409) throw new Error("conflict"); // a row already exists: another device got there first
   if (!r.ok) throw new Error("sync_failed");
   return r;
 }
@@ -129,10 +130,17 @@ export async function pull() {
   return rows[0] ?? null;
 }
 
-export async function push(data) {
-  const updated_at = new Date().toISOString();
-  await rest("POST", "?on_conflict=user_id", { user_id: session.user.id, data, updated_at });
-  return updated_at;
+// Save only over the version this device last saw (`base`, the row's updated_at), so a newer save from
+// another device is never overwritten; "conflict" means pull, merge and try again. Returns the new version.
+export async function push(data, base) {
+  // The database sets updated_at itself when supabase/schema.sql's trigger is installed; this is the fallback.
+  const body = { user_id: session.user.id, data, updated_at: new Date().toISOString() };
+  const r = base
+    ? await rest("PATCH", `?user_id=eq.${session.user.id}&updated_at=eq.${encodeURIComponent(base)}&select=updated_at`, body)
+    : await rest("POST", "?select=updated_at", body);
+  const rows = await r.json();
+  if (!rows.length) throw new Error("conflict");
+  return rows[0].updated_at;
 }
 
 export const wipe = () => rest("DELETE", `?user_id=eq.${session.user.id}`);

@@ -2,7 +2,7 @@ import { STRINGS } from "./i18n.js";
 import "./strings-extra.js";
 import {
   RELATIONS, SLOTS, VITALS, addDays, adherence, adviceKey, classifyVital, demoFamily, dueReminders, formatVital, isActiveOn,
-  isOngoing, migrate, perDay, rangeFlag, stockDays, syncPlan, toFahrenheit, todayKey, trend,
+  isOngoing, mergeRecords, migrate, perDay, rangeFlag, stockDays, syncPlan, toFahrenheit, todayKey, trend,
 } from "./logic.js";
 import { cloudReady, currentUser, initCloud, pull, push, sendReset, signIn, signOut, signUp, wipe } from "./cloud.js";
 import {
@@ -82,11 +82,25 @@ function save() {
 
 // ---------- account sync: this browser keeps a copy, the account keeps the master ----------
 
-const SYNCED = "kshema.synced"; // when this device last matched the account
+const SYNCED = "kshema.synced"; // the account version (its updated_at) this device last matched
+const BASE = "kshema.base"; // the records as that version had them, so two devices' changes can be merged
 const DIRTY = "kshema.unsynced"; // this device has changes the account hasn't received yet (survives reloads)
 let pushTimer = 0;
+let pushing = null;
 let unsynced = localStorage.getItem(DIRTY) === "1";
 let edits = 0; // counts changes, so an upload that was already on its way can't mark a newer change as sent
+// Versions are database timestamps with microseconds; compare them to the millisecond (all a browser parses).
+const msOf = (v) => Date.parse(String(v).replace(/(\.\d{3})\d+/, "$1"));
+const sameVersion = (a, b) => !!a && !!b && (a === b || msOf(a) === msOf(b));
+
+function matched(version, data) {
+  localStorage.setItem(SYNCED, version);
+  try {
+    localStorage.setItem(BASE, JSON.stringify(data));
+  } catch {
+    localStorage.removeItem(BASE); // no room: a later merge keeps everything instead of applying deletions
+  }
+}
 
 function queuePush() {
   edits++;
@@ -96,31 +110,60 @@ function queuePush() {
   pushTimer = setTimeout(flushPush, 1200);
 }
 
-async function flushPush() {
+// One upload at a time; callers share the one in progress.
+function flushPush() {
   clearTimeout(pushTimer);
-  if (!unsynced || !currentUser() || !cloudReady()) return;
+  if (!unsynced || !currentUser() || !cloudReady()) return Promise.resolve();
+  return (pushing ??= upload().finally(() => (pushing = null)));
+}
+
+async function upload() {
   const sending = edits;
   try {
-    localStorage.setItem(SYNCED, await push(state));
-    if (sending !== edits) return; // changed during the upload: the newer change's own timer sends it
-    unsynced = false;
-    localStorage.removeItem(DIRTY);
+    for (let tries = 0; ; tries++) {
+      const data = structuredClone(state);
+      try {
+        matched(await push(data, localStorage.getItem(SYNCED)), data);
+        break;
+      } catch (e) {
+        if (e.message !== "conflict" || tries >= 2) throw e;
+        await mergeAccount(); // another device saved first: fold its changes in, then try again
+      }
+    }
   } catch (e) {
     if (e.message === "signed_out") toast(t("authSignedOut"));
-    // offline or a server error: the change stays here and goes up on the next save or when back online
+    return; // offline or a server error: the change stays here and goes up on the next save or when back online
   }
+  if (sending !== edits) return void setTimeout(flushPush); // changed during the upload: send that too
+  unsynced = false;
+  localStorage.removeItem(DIRTY);
 }
 addEventListener("online", () => unsynced && flushPush());
+
+// The account has a version this device hasn't seen, and this device has changes of its own: keep both.
+async function mergeAccount() {
+  const row = await pull();
+  if (!row) return localStorage.removeItem(SYNCED); // the account was emptied elsewhere: upload this device's copy
+  let base;
+  try {
+    base = JSON.parse(localStorage.getItem(BASE)) ?? undefined;
+  } catch {}
+  state = normalize(mergeRecords(base, state, row.data));
+  state.owner = currentUser().id;
+  localStorage.setItem(KEY, JSON.stringify(state));
+  matched(row.updated_at, row.data);
+  render();
+}
 
 // On sign-in: take the account's records, give it this device's, or ask (see syncPlan).
 async function syncDown() {
   const user = currentUser();
   const row = await pull();
-  // Same account as this device's copy: never replace changes the account hasn't received (made offline,
-  // or while this pull was on its way); only download when the account really is newer.
+  // Same account as this device's copy: changes the account hasn't received go up (merged if needed);
+  // otherwise download only when the account has a newer version.
   if (state.owner === user.id) {
     if (unsynced || !row) return flushPush();
-    if (row.updated_at <= (localStorage.getItem(SYNCED) || "")) return;
+    if (sameVersion(row.updated_at, localStorage.getItem(SYNCED))) return;
   }
   const plan = syncPlan({ localBlank: isBlank(), localOwner: state.owner, remoteExists: !!row }, user.id);
   if (plan === "ask" && !(await confirmDialog(t("replaceLocal"), { okLabel: t("useAccount"), danger: false }))) {
@@ -139,20 +182,21 @@ async function syncDown() {
     state.owner = user.id;
     state.settings.lang ||= lang;
     localStorage.setItem(KEY, JSON.stringify(state));
-    localStorage.setItem(SYNCED, row.updated_at);
+    matched(row.updated_at, row.data);
   }
   render();
 }
 
-// Coming back to the tab picks up changes made on another device, unless this one has unsent changes.
+// Coming back to the tab picks up changes made on another device, unless this one has unsent changes
+// (those merge when they upload).
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible" || !cloudReady() || !currentUser() || unsynced || busy) return;
   const row = await pull().catch(() => null);
-  if (row && row.updated_at > (localStorage.getItem(SYNCED) || "") && !$("dialog[open]")) {
+  if (row && !sameVersion(row.updated_at, localStorage.getItem(SYNCED)) && !unsynced && !$("dialog[open]")) {
     state = normalize(row.data);
     state.owner = currentUser().id;
     localStorage.setItem(KEY, JSON.stringify(state));
-    localStorage.setItem(SYNCED, row.updated_at);
+    matched(row.updated_at, row.data);
     render();
   }
 });
@@ -202,6 +246,7 @@ async function leaveAccount(wipeIt) {
   const lang = state.settings.lang;
   localStorage.removeItem(KEY);
   localStorage.removeItem(SYNCED);
+  localStorage.removeItem(BASE);
   localStorage.removeItem(DIRTY);
   unsynced = false;
   state = blank();

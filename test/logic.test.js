@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  adherence, addDays, adviceKey, classifyVital, demoFamily, dueReminders, isActiveOn, migrate, perDay, rangeFlag, stockDays, syncPlan, toFahrenheit, todayKey, trend,
+  adherence, addDays, adviceKey, classifyVital, demoFamily, dueReminders, isActiveOn, mergeRecords, migrate, perDay, rangeFlag, stockDays, syncPlan, toFahrenheit, todayKey, trend,
 } from "../public/logic.js";
 import { findRedFlags } from "../lib/redflags.js";
 import { cleanMessages, latestUserText } from "../server.js";
@@ -213,4 +213,31 @@ test("a pasted Supabase setting with extra words still works, and a wrong one tu
   assert.equal(supabaseConfig({ SUPABASE_URL: "https://etbvkm.supabase.co", SUPABASE_ANON_KEY: "sb_publishable_AbC-1" }).anonKey, "sb_publishable_AbC-1");
   assert.equal(supabaseConfig({ SUPABASE_URL: "not a url", SUPABASE_ANON_KEY: key }), null);
   assert.equal(supabaseConfig({}), null);
+});
+
+test("two devices' changes to one account merge", () => {
+  const med = (id, stock) => ({ id, name: id, stock });
+  const base = { people: [{ id: "p1", name: "Amma", meds: [med("a", 10), med("b", 5)], taken: { "2026-12-01": { "a:morning": 1 } } }], settings: { lang: "en" } };
+  const mine = structuredClone(base);
+  const theirs = structuredClone(base);
+  mine.people[0].meds.push(med("c", 30)); // added here
+  mine.people[0].meds = mine.people[0].meds.filter((m) => m.id !== "b"); // deleted here
+  mine.people[0].taken["2026-12-01"]["a:night"] = 2; // dose ticked here
+  theirs.people[0].meds.push(med("d", 7)); // added on the other device
+  theirs.people[0].meds[0].stock = 9; // edited there
+  theirs.people[0].taken["2026-12-01"]["a:afternoon"] = 3; // dose ticked there
+  theirs.settings.lang = "kn";
+  const out = mergeRecords(base, mine, theirs);
+  assert.deepEqual(out.people[0].meds.map((m) => m.id).sort(), ["a", "c", "d"]);
+  assert.equal(out.people[0].meds.find((m) => m.id === "a").stock, 9);
+  assert.deepEqual(Object.keys(out.people[0].taken["2026-12-01"]).sort(), ["a:afternoon", "a:morning", "a:night"]);
+  assert.equal(out.settings.lang, "kn");
+  // an item deleted on one side but edited on the other is kept
+  const edited = structuredClone(base); edited.people[0].meds[1].stock = 1;
+  assert.ok(mergeRecords(base, mine, edited).people[0].meds.some((m) => m.id === "b"));
+  // no base (an older device): union, nothing lost
+  assert.deepEqual(mergeRecords(undefined, mine, theirs).people[0].meds.map((m) => m.id).sort(), ["a", "b", "c", "d"]);
+  // both changed one plain value: this device wins
+  const m2 = structuredClone(base); m2.settings.lang = "hi";
+  assert.equal(mergeRecords(base, m2, theirs).settings.lang, "hi");
 });

@@ -1,6 +1,7 @@
 // Account test: against a Kshema server configured with a Supabase project (or a stand-in), checks
 // sign-up, sign-in on a second device, sync both ways, wrong passwords, guest mode and sign-out.
 // Usage: node scripts/ui-test/accounts.mjs http://localhost:3478/  (needs: npx playwright install webkit)
+// Locally, run it against scripts/ui-test/fake-supabase.mjs (see that file).
 import { webkit } from "playwright";
 
 const SITE = process.argv[2] || "http://localhost:3478/";
@@ -69,6 +70,21 @@ await check("a reading logged on the laptop reaches the phone", async () => {
   await laptop.waitForFunction(() => !localStorage.getItem("kshema.unsynced"), null, { timeout: 10000 });
   await phone.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // coming back to the tab
   ok(await until(phone, (r) => r?.people?.[0]?.vitals?.some((v) => v.values.sys === 128)), "reading not on the phone");
+});
+await check("phone and laptop editing at once keep both changes", async () => {
+  const add = async (p, name) => {
+    await p.evaluate(() => (location.hash = "#meds"));
+    await p.locator('.page-head [data-action="open-med"]').click();
+    await p.fill("#sheet [name=name]", name);
+    await p.fill("#sheet [name=p0]", "1");
+    await p.locator("#sheet .sheet-foot .btn").last().click();
+  };
+  await Promise.all([add(phone, "Phone pill"), add(laptop, "Laptop pill")]); // neither has seen the other's
+  for (const p of [phone, laptop]) await p.waitForFunction(() => !localStorage.getItem("kshema.unsynced"), null, { timeout: 15000 });
+  for (const p of [phone, laptop]) await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const both = (r) => ["Phone pill", "Laptop pill", "Metformin"].every((n) => r?.people?.[0]?.meds?.some((m) => m.name === n));
+  ok(await until(phone, both), "phone is missing a medicine");
+  ok(await until(laptop, both), "laptop is missing a medicine");
 });
 await check("creating the same account again is refused", async () => {
   const p = await (await browser.newContext()).newPage();

@@ -275,3 +275,39 @@ export function syncPlan({ localBlank, localOwner, remoteExists }, userId) {
   if (localBlank || localOwner === userId) return "download";
   return "ask";
 }
+
+// Two devices changed the same account's records since they last matched (`base`): keep both sets of changes.
+// Lists of things with ids (people, medicines, readings, visits, reports) and keyed maps (doses taken) merge
+// item by item; an item deleted on one side stays deleted unless the other side edited it. Where both sides
+// changed the same plain value, this device (`mine`) wins. Without a base (an older device), nothing is deleted.
+export function mergeRecords(base, mine, theirs) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const obj = (x) => x && typeof x === "object" && !Array.isArray(x);
+  const byId = (x) => Array.isArray(x) && x.length > 0 && x.every((i) => obj(i) && typeof i.id === "string");
+  // one entry (item or key) seen as base/mine/theirs; undefined means missing on that side
+  const pick = (b, m, t) => {
+    if (m === undefined && t === undefined) return undefined;
+    if (m === undefined) return b !== undefined && same(t, b) ? undefined : t; // deleted here, untouched there
+    if (t === undefined) return b !== undefined && same(m, b) ? undefined : m; // deleted there, untouched here
+    return merge(b, m, t);
+  };
+  function merge(b, m, t) {
+    if (same(m, t) || same(t, b)) return m;
+    if (same(m, b)) return t;
+    if ((byId(m) || byId(t)) && Array.isArray(m) && Array.isArray(t)) {
+      const find = (list, id) => (Array.isArray(list) ? list.find((i) => i?.id === id) : undefined);
+      const ids = [...new Set([...t, ...m].map((i) => i.id))];
+      return ids.map((id) => pick(find(b, id), find(m, id), find(t, id))).filter((x) => x !== undefined);
+    }
+    if (obj(m) && obj(t)) {
+      const out = {};
+      for (const k of new Set([...Object.keys(t), ...Object.keys(m)])) {
+        const v = pick(obj(b) ? b[k] : undefined, m[k], t[k]);
+        if (v !== undefined) out[k] = v;
+      }
+      return out;
+    }
+    return m;
+  }
+  return merge(base, mine, theirs);
+}
