@@ -1,7 +1,7 @@
 import { STRINGS } from "./i18n.js";
 import "./strings-extra.js";
 import {
-  RELATIONS, SLOTS, VITALS, addDays, adherence, adviceKey, classifyVital, dueReminders, formatVital, isActiveOn,
+  RELATIONS, SLOTS, VITALS, addDays, adherence, adviceKey, classifyVital, demoFamily, dueReminders, formatVital, isActiveOn,
   isOngoing, migrate, perDay, rangeFlag, stockDays, toFahrenheit, todayKey, trend,
 } from "./logic.js";
 import {
@@ -65,6 +65,8 @@ const person = () => state.people.find((p) => p.id === state.activeId) ?? state.
 const nameOf = (p) => p.name || t(`rel_${p.relation}`);
 // "For you" rather than "For Me" when the notebook is the user's own and has no name.
 const isYou = (p) => p.relation === "self" && !p.name;
+// Nothing entered yet for anyone: only then may the demo family be loaded (it replaces the people list).
+const isBlank = () => state.people.every((x) => !x.meds.length && !x.vitals.length && !x.appts.length && !x.reports.length);
 const forLine = (p) => (isYou(p) ? t("forYou") : t("forName", { name: nameOf(p) }));
 
 function save() {
@@ -181,7 +183,12 @@ function viewToday() {
     ? (next.late ? t("overdueSlot", { slot: t(next.slot) }) : t("nextSlot", { slot: t(next.slot), time: fmtTime(state.settings.slotTimes[next.slot]) }))
     : "";
   const strip = !active.length
-    ? `<div class="empty"><p>${esc(t("noMedsYet"))}</p><div class="btn-row"><a class="btn" href="#meds">${icon("plus")}${esc(t("addMed"))}</a></div></div>`
+    ? `<div class="strip empty-strip">
+        <div class="cells" aria-hidden="true"><span class="well"></span><span class="well"></span><span class="well"></span></div>
+        <p>${esc(t("emptyStripHint"))}</p>
+        <div class="btn-row"><a class="btn" href="#meds">${icon("plus")}${esc(t("addMed"))}</a>
+          ${isBlank() ? `<button class="btn quiet" data-action="load-demo">${icon("users")}${esc(t("tryDemo"))}</button>` : ""}</div>
+      </div>`
     : `<div class="strip${next?.late ? " late" : ""}" role="group" aria-label="${esc(t("todaysDoses"))}">
         ${rows}
         ${next
@@ -199,6 +206,7 @@ function viewToday() {
     </div>
     <div class="today-grid">
       <div class="today-main">
+        ${state.demo ? `<div class="note demo">${icon("users", 18)}<p>${esc(t("demoNote"))}</p><button class="btn small quiet" data-action="delete-all">${esc(t("startOwn"))}</button></div>` : ""}
         ${alertsFor(p, key)}
         ${strip}
       </div>
@@ -640,14 +648,16 @@ function submitCheck(fd) {
 // ---------- More: visits, reports, family, medical ID, summary, settings, help ----------
 
 function viewMore() {
-  const items = [
-    ["visits", "calendar"], ["reports", "file"], ["family", "users"], ["id", "id"],
-    ["summary", "printer"], ["check", "stetho"], ["settings", "settings"], ["help", "help"],
+  const groups = [
+    ["menuRecords", [["visits", "calendar"], ["reports", "file"], ["family", "users"], ["id", "id"], ["summary", "printer"], ["check", "stetho"]]],
+    ["menuApp", [["settings", "settings"], ["help", "help"], ["privacy", "lock"]]],
   ];
   return `${pageHead(t("navMore"))}
     <div class="seg lang-seg" role="radiogroup" aria-label="${esc(t("language"))}">${[["en", "English"], ["kn", "ಕನ್ನಡ"], ["hi", "हिन्दी"]].map(([v, l]) =>
       `<button role="radio" lang="${v}" aria-checked="${state.settings.lang === v}" data-action="lang" data-lang="${v}">${l}</button>`).join("")}</div>
-    <ul class="menu">${items.map(([id, ic]) => `<li><a href="#${id}">${icon(ic, 22)}<span><strong>${esc(t(`nav_${id}`))}</strong><span class="quiet small">${esc(t(`navHint_${id}`))}</span></span>${icon("chevron", 18)}</a></li>`).join("")}</ul>`;
+    <div class="menu-groups">${groups.map(([head, items]) => `<section><h2 class="sub-head">${esc(t(head))}</h2>
+      <ul class="menu">${items.map(([id, ic]) => `<li><a href="#${id}">${icon(ic, 22)}<span><strong>${esc(t(`nav_${id}`))}</strong><span class="quiet small">${esc(t(`navHint_${id}`))}</span></span>${icon("chevron", 18)}</a></li>`).join("")}</ul>
+    </section>`).join("")}</div>`;
 }
 
 function visitCard(a) {
@@ -804,16 +814,29 @@ function viewSettings() {
     </div></section>`;
 }
 
+// Privacy and terms: what is stored where, what goes to the AI, and what Kshema is not.
+function privacyHtml() {
+  const list = (keys) => `<ul>${keys.filter(Boolean).map((k) => `<li>${esc(t(k))}</li>`).join("")}</ul>`;
+  return `<section class="card prose"><h2>${esc(t("privacyH"))}</h2>${list(["pv1", "pv2", aiProvider === "gemini" && "pv2g", "pv3"])}</section>
+    <section class="card prose"><h2>${esc(t("termsH"))}</h2>${list(["tm1", "tm2", "tm3"])}</section>`;
+}
+
+function viewPrivacy() {
+  return `${backLink()}${pageHead(t("nav_privacy"))}<div class="privacy-page">${privacyHtml()}</div>`;
+}
+
 function viewHelp() {
   return `${backLink()}${pageHead(t("nav_help"))}
-    <div class="faq">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<details class="card"><summary><h2>${esc(t(`faq${n}q`))}</h2></summary><p>${esc(t(`faq${n}a`))}</p></details>`).join("")}</div>`;
+    <div class="faq">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<details class="card"><summary><h2>${esc(t(`faq${n}q`))}</h2></summary><p>${esc(t(`faq${n}a`))}</p></details>`).join("")}</div>
+    <div class="btn-row"><a class="btn quiet" href="#privacy">${icon("lock")}${esc(t("nav_privacy"))}</a></div>`;
 }
 
 const VIEWS = {
   today: viewToday, meds: viewMeds, readings: viewReadings, ask: viewAsk, more: viewMore, check: viewCheck,
   visits: viewVisits, reports: viewReports, family: viewFamily, id: viewId, summary: viewSummary, settings: viewSettings, help: viewHelp,
+  privacy: viewPrivacy,
 };
-const TAB_OF = { check: "ask", visits: "more", reports: "more", family: "more", id: "more", summary: "more", settings: "more", help: "more" };
+const TAB_OF = { check: "ask", visits: "more", reports: "more", family: "more", id: "more", summary: "more", settings: "more", help: "more", privacy: "more" };
 const NAV = [["today", "today", "navToday"], ["meds", "pill", "navMeds"], ["readings", "activity", "navVitals"], ["ask", "chat", "navAsk"], ["more", "more", "navMore"]];
 
 // ---------- shell ----------
@@ -1034,7 +1057,9 @@ function openWelcome() {
     <h3>${esc(t("firstWho"))}</h3>
     <div class="row-2">${field(t("personName"), `<input name="name" value="${esc(p.name)}" autocomplete="off" required>`)}
       ${field(t("relation"), `<select name="relation">${options(RELATIONS.map((r) => [r, t(`rel_${r}`)]), p.relation === "self" && !p.name ? "mother" : p.relation)}</select>`)}</div>
-    <p class="privacy">${esc(t("privacy"))}</p>`,
+    <p class="privacy">${esc(t("privacy"))}</p>
+    <details class="privacy-more"><summary>${esc(t("readPrivacy"))}</summary>${privacyHtml()}</details>
+    ${isBlank() ? `<div class="demo-offer"><button type="button" class="btn quiet" data-action="load-demo">${icon("users")}${esc(t("tryDemo"))}</button><p class="hint">${esc(t("demoHint"))}</p></div>` : ""}`,
   (fd) => {
     p.name = fd.get("name").trim();
     p.relation = fd.get("relation");
@@ -1244,6 +1269,19 @@ document.addEventListener("click", async (e) => {
       checkReminders();
       return render();
     case "export": return download(`kshema-${todayKey()}.json`, JSON.stringify(state, null, 2), "application/json");
+    case "load-demo": {
+      if (!isBlank()) return; // never replace real records
+      state.people = demoFamily();
+      state.activeId = state.people[0].id;
+      state.settings.consent = true;
+      state.demo = true;
+      save();
+      sheetLocked = false;
+      if ($("#sheet").open) $("#sheet").close();
+      if (location.hash !== "#today") location.hash = "#today";
+      render();
+      return toast(t("demoLoaded"));
+    }
     case "delete-all":
       return confirmThen(t("deleteAllConfirm"), () => {
         const lang = state.settings.lang;

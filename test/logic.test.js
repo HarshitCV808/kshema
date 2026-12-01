@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  adherence, addDays, adviceKey, classifyVital, dueReminders, isActiveOn, migrate, rangeFlag, stockDays, toFahrenheit, trend,
+  adherence, addDays, adviceKey, classifyVital, demoFamily, dueReminders, isActiveOn, migrate, perDay, rangeFlag, stockDays, toFahrenheit, todayKey, trend,
 } from "../public/logic.js";
 import { findRedFlags } from "../lib/redflags.js";
 import { cleanMessages, latestUserText } from "../server.js";
@@ -180,4 +180,18 @@ test("only the newest question is screened, not an unanswered earlier one", () =
   assert.equal(cleanMessages(history).length, 1); // merged for the AI
   assert.deepEqual(findRedFlags(latestUserText(history)), []);
   assert.deepEqual(findRedFlags(latestUserText([...history, { role: "user", content: "now she can't breathe" }])), ["breathing"]);
+});
+
+test("demo family is complete, dated around today, and has doses due today", () => {
+  const now = new Date("2026-12-01T19:00:00");
+  const [amma, appa] = demoFamily(now);
+  assert.equal(amma.name, "Amma");
+  assert.equal(appa.relation, "father");
+  const key = todayKey(now);
+  assert.ok(amma.meds.filter((m) => isActiveOn(m, key) && perDay(m) > 0).length >= 3);
+  assert.ok(amma.taken[key]["dm1:morning"], "morning ticked after 8am");
+  assert.equal(demoFamily(new Date("2026-12-01T07:00:00"))[0].taken["2026-12-01"], undefined, "nothing ticked before 8am");
+  assert.equal(amma.appts[0].date, "2026-12-02");
+  assert.match(amma.profile.emergencyPhone, /^\+91 0+ 0+$/, "demo phone number cannot ring anyone");
+  assert.ok(amma.vitals.every((v) => new Date(v.at) <= now));
 });

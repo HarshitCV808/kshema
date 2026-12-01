@@ -14,6 +14,8 @@ It is built for a grown-up child looking after their parents' health, and it is 
 - **Summary for the doctor**: a one-page printout of medicines, adherence, reading trends and reports, to take to a visit.
 - **Visits and lab reports**: appointments with reminders, and uploaded reports in plain language.
 - **Emergency**: one tap to 112 or 108, with the medical ID shown for the paramedic. Tele-MANAS (14416) is shown for mental-health crises.
+- **Privacy and terms**: a page in all three languages saying where data is stored, what goes to the AI and what Kshema is not.
+- **Demo family**: a first visitor can load made-up Amma and Appa in one tap to see every screen working, then start their own.
 - **Works offline**: everything except the AI runs without internet, and the site installs like an app.
 
 ## Run it
@@ -83,12 +85,13 @@ Thresholds and prompts are general adult guidance. They need sign-off from a cli
 
 ## Testing
 
-`npm test` runs 21 test groups (Node's built-in test runner, no extra dependencies):
+`npm test` runs 22 test groups (Node's built-in test runner, no extra dependencies):
 - reading ranges, first-aid choice and °C conversion
 - weekly medicines, adherence, stock and reminders
 - red flags in each language, including negations and words that only look similar ("accidentally", "benefits")
 - report range checks
 - reading trends (average, range, in-range count) and moving old single-person data into the family format
+- the demo family (dated around today, with a phone number that cannot ring anyone)
 - the server's cleaning of chat history, which is the trust boundary between the browser and the AI
 - only the newest question is screened for red flags, so an earlier unanswered one doesn't raise a second alarm
 - the Gemini connection (against fake Gemini responses, since the real API needs a key), the fallback to a lighter model when Gemini is overloaded, and the rate limit

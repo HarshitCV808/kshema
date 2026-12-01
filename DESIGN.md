@@ -16,6 +16,8 @@ Tokens in `public/styles.css` use `light-dark()`:
 
 Each medicine keeps its tablet colour everywhere, and every status colour also carries a word.
 
+Dark mode is warm charcoal (`#171512` paper, `#221f1a` tiles), with deep indigo `#3d4fc4` fills and `--indigo-ink` `#9bb4ff` for text, solid turmeric reminders and red `#d6303a` Emergency. Borders are see-through (`--line`).
+
 ## Typography
 
 Fonts are self-hosted in `public/fonts`:

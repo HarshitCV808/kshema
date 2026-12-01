@@ -205,3 +205,64 @@ export function migrate(saved) {
     }],
   };
 }
+
+// A made-up family so a first visitor (or a viva examiner) can see every screen working.
+// Everything is fictional: names, numbers, the clinic and the phone number (all zeros).
+export function demoFamily(now = new Date()) {
+  const key = todayKey(now);
+  const at = (daysAgo, h, m = 0) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - daysAgo);
+    d.setHours(h, m, 0, 0);
+    return d.toISOString();
+  };
+  const taken = {};
+  for (let i = 1; i <= 8; i++) {
+    taken[addDays(key, -i)] = { "dm1:morning": 1, "dm1:night": 1, "dm2:morning": 1, ...(i % 3 ? { "dm3:night": 1 } : {}) };
+  }
+  // Today's morning doses are ticked only once the morning has passed.
+  const morning = new Date(now);
+  morning.setHours(8, 12, 0, 0);
+  if (now > morning) taken[key] = { "dm1:morning": morning.getTime(), "dm2:morning": morning.getTime() };
+  const bp = [[146, 92], [142, 90], [150, 94], [138, 88], [144, 91], [136, 86], [140, 88], [134, 84], [138, 86], [132, 84], [136, 85], [130, 82]];
+  const sugar = [148, 141, 152, 138, 135, 129, 133, 126, 124, 128];
+  const start = addDays(key, -60);
+  const amma = {
+    id: "demo-amma", name: "Amma", relation: "mother", color: "#E9A45B",
+    profile: { age: "64", sex: "female", blood: "B+", conditions: "Type 2 diabetes, high BP", allergies: "Sulfa drugs",
+      emergencyName: "Ravi (son)", emergencyPhone: "+91 00000 00000", doctorName: "Dr. Kavitha Rao", doctorPhone: "" },
+    meds: [
+      { id: "dm1", color: "#2A7FA8", name: "Metformin", strength: "500 mg", pattern: [1, 0, 1], food: "after", days: [], start, end: "", stock: 22, notes: "" },
+      { id: "dm2", color: "#D08A1E", name: "Amlodipine", strength: "5 mg", pattern: [1, 0, 0], food: "anytime", days: [], start, end: "", stock: 30, notes: "" },
+      { id: "dm3", color: "#C2416B", name: "Atorvastatin", strength: "10 mg", pattern: [0, 0, 1], food: "after", days: [], start, end: "", stock: 4, notes: "" },
+      { id: "dm4", color: "#3F8F6B", name: "Vitamin D3", strength: "60000 IU", pattern: [1, 0, 0], food: "with", days: [0], start, end: addDays(key, 30), stock: 6, notes: "" },
+      { id: "dm5", color: "#8A6A3B", name: "Paracetamol", strength: "650 mg", pattern: [0, 0, 0], food: "after", days: [], start, end: "", stock: 10, notes: "For fever or pain" },
+    ],
+    taken,
+    vitals: [
+      ...bp.map(([sys, dia], i) => ({ id: `db${i}`, type: "bp", values: { sys, dia }, context: "", at: at(Math.round(28 - i * 2.4), 8) })),
+      ...sugar.map((value, i) => ({ id: `ds${i}`, type: "sugar", values: { value }, context: "fasting", at: at(27 - i * 3, 7) })),
+      { id: "dw1", type: "weight", values: { value: 68.5 }, context: "", at: at(10, 7) },
+      { id: "dw2", type: "weight", values: { value: 68.1 }, context: "", at: at(3, 7) },
+      { id: "dp1", type: "pulse", values: { value: 82 }, context: "", at: at(1, 8) },
+    ],
+    appts: [{ id: "da1", doctor: "Dr. Kavitha Rao", specialty: "Diabetology", clinic: "Sample Clinic, Jayanagar", date: addDays(key, 1), time: "10:30",
+      notes: "Ask if Metformin dose should change\nBring HbA1c report" }],
+    reports: [{ id: "dr1", file: "sample.pdf", addedAt: now.getTime(), title: "Diabetes and cholesterol", patient: "Amma (demo)", date: "", lab: "Sample Diagnostics",
+      summary: "Fasting sugar, HbA1c and LDL cholesterol are above the reference range. Kidney function is normal. Discuss the flagged values with your doctor.",
+      results: [
+        { test: "Fasting Blood Sugar", value: "132", unit: "mg/dL", range: "70 - 100", flag: "high" },
+        { test: "HbA1c", value: "7.4", unit: "%", range: "4.0 - 5.6", flag: "high" },
+        { test: "LDL Cholesterol", value: "138", unit: "mg/dL", range: "< 100", flag: "high" },
+        { test: "Serum Creatinine", value: "0.9", unit: "mg/dL", range: "0.6 - 1.1", flag: "normal" },
+      ] }],
+    chat: [],
+  };
+  const appa = {
+    id: "demo-appa", name: "Appa", relation: "father", color: "#6F8FAF",
+    profile: { age: "69", sex: "male", blood: "O+", conditions: "Thyroid", allergies: "", emergencyName: "", emergencyPhone: "", doctorName: "", doctorPhone: "" },
+    meds: [{ id: "dn1", color: "#2A7FA8", name: "Thyronorm", strength: "50 mcg", pattern: [1, 0, 0], food: "before", days: [], start, end: "", stock: "", notes: "" }],
+    taken: {}, vitals: [], appts: [], reports: [], chat: [],
+  };
+  return [amma, appa];
+}
