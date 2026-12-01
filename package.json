@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:ui": "node scripts/ui-test/run.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.10.0",

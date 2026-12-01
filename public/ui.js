@@ -102,12 +102,16 @@ export function download(name, text, type) {
 // A confirm dialog in the app's own language and style, in place of window.confirm.
 export function confirmDialog(message, { okLabel = t("delete"), danger = true } = {}) {
   const d = $("#confirm");
-  d.innerHTML = `<form method="dialog" class="confirm-box">
+  // Plain buttons that close the dialog themselves: the page's submit handler cancels every form submit,
+  // which used to stop a method="dialog" form from ever closing this box.
+  d.innerHTML = `<div class="confirm-box">
     <p>${esc(message)}</p>
     <div class="row-end">
-      <button value="no" class="btn quiet">${esc(t("cancel"))}</button>
-      <button value="yes" class="btn${danger ? " danger" : ""}">${esc(okLabel)}</button>
-    </div></form>`;
+      <button type="button" value="no" class="btn quiet">${esc(t("cancel"))}</button>
+      <button type="button" value="yes" class="btn${danger ? " danger" : ""}">${esc(okLabel)}</button>
+    </div></div>`;
+  d.returnValue = "";
+  for (const b of d.querySelectorAll("button")) b.addEventListener("click", () => d.close(b.value));
   d.showModal();
   return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "yes"), { once: true }));
 }

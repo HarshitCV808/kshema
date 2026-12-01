@@ -1311,7 +1311,8 @@ document.addEventListener("click", async (e) => {
     case "mic": return toggleMic();
     case "speak": return speak(Number(el.dataset.i));
     case "copy-id":
-      await navigator.clipboard.writeText(idText(p)).then(() => toast(t("copied")), () => toast(t("copyFailed")));
+      // The clipboard API is missing on plain-http pages (e.g. a phone on the Wi-Fi address), so fall back to the message.
+      await (navigator.clipboard?.writeText(idText(p)) ?? Promise.reject()).then(() => toast(t("copied")), () => toast(t("copyFailed")));
       return;
     case "print": return window.print();
     case "enable-reminders":

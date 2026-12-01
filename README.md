@@ -96,6 +96,8 @@ Thresholds and prompts are general adult guidance. They need sign-off from a cli
 - only the newest question is screened for red flags, so an earlier unanswered one doesn't raise a second alarm
 - the Gemini connection (against fake Gemini responses, since the real API needs a key), the fallback to a lighter model when Gemini is overloaded, and the rate limit
 
+`npm run test:ui` opens the site in headless Chrome with the demo family and clicks through 34 flows: adding, editing and deleting medicines, readings, visits, reports and family members (including every "are you sure?" box), ticking doses, switching people, search, emergency, the symptom check, settings, language, "delete all" and the welcome screen. It needs Google Chrome (or set `CHROME`).
+
 I tested the pages by hand in the browser at phone and desktop sizes, in light and dark mode, in all three languages, and with a script that checks text contrast.
 
 ## Security
