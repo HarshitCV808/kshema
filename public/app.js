@@ -82,11 +82,13 @@ function save() {
 // ---------- account sync: this browser keeps a copy, the account keeps the master ----------
 
 const SYNCED = "kshema.synced"; // when this device last matched the account
+const DIRTY = "kshema.unsynced"; // this device has changes the account hasn't received yet (survives reloads)
 let pushTimer = 0;
-let unsynced = false;
+let unsynced = localStorage.getItem(DIRTY) === "1";
 
 function queuePush() {
   unsynced = true;
+  localStorage.setItem(DIRTY, "1");
   clearTimeout(pushTimer);
   pushTimer = setTimeout(flushPush, 1200);
 }
@@ -97,6 +99,7 @@ async function flushPush() {
   try {
     localStorage.setItem(SYNCED, await push(state));
     unsynced = false;
+    localStorage.removeItem(DIRTY);
   } catch (e) {
     if (e.message === "signed_out") toast(t("authSignedOut"));
     // offline or a server error: the change stays here and goes up on the next save or when back online
@@ -108,6 +111,12 @@ addEventListener("online", () => unsynced && flushPush());
 async function syncDown() {
   const user = currentUser();
   const row = await pull();
+  // Same account as this device's copy: never replace changes the account hasn't received (made offline,
+  // or while this pull was on its way); only download when the account really is newer.
+  if (state.owner === user.id) {
+    if (unsynced || !row) return flushPush();
+    if (row.updated_at <= (localStorage.getItem(SYNCED) || "")) return;
+  }
   const plan = syncPlan({ localBlank: isBlank(), localOwner: state.owner, remoteExists: !!row }, user.id);
   if (plan === "ask" && !(await confirmDialog(t("replaceLocal"), { okLabel: t("useAccount"), danger: false }))) {
     await signOut();
@@ -186,6 +195,8 @@ async function leaveAccount(wipeIt) {
   const lang = state.settings.lang;
   localStorage.removeItem(KEY);
   localStorage.removeItem(SYNCED);
+  localStorage.removeItem(DIRTY);
+  unsynced = false;
   state = blank();
   state.settings.lang = lang;
   location.hash = "#today";

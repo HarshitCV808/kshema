@@ -19,6 +19,11 @@ const errors = [];
 for (const p of [phone, laptop]) p.on("pageerror", (e) => errors.push(e.message));
 const sheet = (p) => p.locator("#sheet");
 const records = (p) => p.evaluate(() => JSON.parse(localStorage.getItem("kshema.v1") || "null"));
+// Networks are slow: wait up to 10 s for a condition on a device's records instead of guessing a delay.
+const until = async (p, test, ms = 10000) => {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; await p.waitForTimeout(250)) if (test(await records(p))) return true;
+  return false;
+};
 
 await check("first visit opens the sign-in sheet", async () => {
   await phone.goto(SITE);
@@ -41,7 +46,7 @@ await check("add a medicine on the phone", async () => {
   await phone.fill("#sheet [name=name]", "Metformin");
   await phone.fill("#sheet [name=p0]", "1");
   await phone.locator("#sheet .sheet-foot .btn").last().click();
-  await phone.waitForTimeout(2000); // the change goes up after 1.2s
+  ok(await until(phone, () => true) && (await phone.waitForFunction(() => !localStorage.getItem("kshema.unsynced"), null, { timeout: 10000 }), true), "medicine never uploaded");
 });
 await check("wrong password is refused and the sheet stays", async () => {
   await laptop.goto(SITE);
@@ -53,9 +58,7 @@ await check("wrong password is refused and the sheet stays", async () => {
 await check("signing in on the laptop brings the phone's medicine", async () => {
   await laptop.fill("#sheet [name=password]", password);
   await laptop.locator("#sheet .sheet-foot .btn").last().click();
-  await laptop.waitForTimeout(800);
-  const r = await records(laptop);
-  ok(r?.people?.[0]?.meds?.some((m) => m.name === "Metformin"), "medicine not on the laptop");
+  ok(await until(laptop, (r) => r?.people?.[0]?.meds?.some((m) => m.name === "Metformin")), "medicine not on the laptop");
 });
 await check("a reading logged on the laptop reaches the phone", async () => {
   await laptop.goto(SITE + "#readings");
@@ -63,11 +66,9 @@ await check("a reading logged on the laptop reaches the phone", async () => {
   await laptop.fill("#sheet [name=sys]", "128");
   await laptop.fill("#sheet [name=dia]", "84");
   await laptop.locator("#sheet .sheet-foot .btn").last().click();
-  await laptop.waitForTimeout(2000);
+  await laptop.waitForFunction(() => !localStorage.getItem("kshema.unsynced"), null, { timeout: 10000 });
   await phone.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // coming back to the tab
-  await phone.waitForTimeout(800);
-  const r = await records(phone);
-  ok(r?.people?.[0]?.vitals?.some((v) => v.values.sys === 128), "reading not on the phone");
+  ok(await until(phone, (r) => r?.people?.[0]?.vitals?.some((v) => v.values.sys === 128)), "reading not on the phone");
 });
 await check("creating the same account again is refused", async () => {
   const p = await (await browser.newContext()).newPage();

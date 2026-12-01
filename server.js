@@ -27,7 +27,7 @@ const FALLBACK = { betas: ["server-side-fallback-2026-07-01"], fallbacks: "defau
 // value; anything unusable turns accounts off with a log line instead of crashing the whole site.
 export function supabaseConfig(env) {
   if (!env.SUPABASE_URL && !env.SUPABASE_ANON_KEY) return null;
-  const url = env.SUPABASE_URL?.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i)?.[0];
+  const url = env.SUPABASE_URL?.match(/https:\/\/[a-z0-9-]+\.supabase\.co|http:\/\/(?:localhost|127\.0\.0\.1):\d+/i)?.[0]; // localhost: a stand-in for tests
   const anonKey = env.SUPABASE_ANON_KEY?.match(/eyJ[\w-]+\.[\w-]+\.[\w-]+|sb_publishable_[\w-]+/)?.[0];
   if (url && anonKey) return { url, anonKey };
   console.error(`Accounts are off: ${url ? "" : "SUPABASE_URL should be like https://abc.supabase.co. "}${anonKey ? "" : "SUPABASE_ANON_KEY should be the anon or publishable key."}`);
