@@ -1,4 +1,4 @@
-# Kshema design: the family health notebook
+# Kshema design: the family's blister pack (Haldi and indigo)
 
 <!-- impeccable:design-map -->
 Map: public/styles.css
@@ -7,12 +7,33 @@ Full: .impeccable/design-full.md (read a section when you need its detail)
 
 ## Colors
 
-Tokens in `public/styles.css` use `light-dark()`. `--blue` #2340a8 is for actions, `--green` #1d7a4a for done and in range, `--red` #c4162a for danger only, `--sticky` #ffe58a for reminders, and `--amber` #8a5a0b for "watch". Every status colour also carries a word.
+Tokens in `public/styles.css` use `light-dark()`:
+- cream paper `--paper` #f7f0e3, with tiles a shade lighter
+- indigo `--indigo` #26357a for actions and the dock
+- turmeric `--haldi` #f2b632 for the active tab and reminders
+- warm silver foil for the dose strip
+- `--green` #1d7347 for taken and in range, `--amber` #8a5300 for "watch", `--red` #c81e2b for danger and Emergency only
+
+Each medicine keeps its tablet colour everywhere, and every status colour also carries a word.
 
 ## Typography
 
-Fonts are self-hosted in `public/fonts`. Baloo 2 is for headings, Hind for 17px body text, and Kalam for handwritten accents only (dates, taken times, cover names). `:lang(kn)` swaps in the Kannada families, and `data-text="large"` sets 125%.
+Fonts are self-hosted in `public/fonts`:
+- Bricolage Grotesque for headings, big numbers, buttons and the dock
+- Hind and Hind Mysuru for 17px body text
+- Baloo 2 and Baloo Tamma 2 for Devanagari and Kannada headings
+
+`data-text="large"` sets 125%.
 
 ## Components
 
-The components are `.btn`, `.card`, the `.note` sticky note, the `.cover` notebook cover, the `.dose` row with an ink tick, `.badge` levels, the `.seg` control, `.chip`, `.quick-btn`, `.id-card` and `dialog` sheets. Each pairs an icon with a word and has a target of at least 44px.
+- The blister strip (`.strip`, `.blister`, `.well`, `.capsule`): one bubble per dose, which pops when taken.
+- The floating indigo dock (`.tabs`), where the active tab is haldi.
+- Indigo `.btn`.
+- Cream tiles (`.card`, `.vital-tile`, `.med`) with one shadow and no borders.
+- Haldi `.note` reminders.
+- Round `.cover` avatars.
+- `.badge` and `.lvl-word` levels.
+- The `.seg` control, the `.id-card` and `dialog` sheets.
+
+Every control has a word with its icon and a target of at least 44px.

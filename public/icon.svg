@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- A kraft-covered family notebook with a name label carrying a green ink tick. -->
+  <!-- A two-bubble blister strip: indigo foil, one turmeric tablet still in, one taken. -->
   <g id="mark">
-    <rect x="5" y="3" width="22" height="26" rx="3" fill="#B98A5C"/>
-    <rect x="5" y="3" width="4.5" height="26" rx="2" fill="#8A6237"/>
-    <rect x="11.5" y="9" width="12.5" height="9" rx="1.5" fill="#FFFFFF"/>
-    <path d="M14 13.6l2.1 2.2 4.6-5" fill="none" stroke="#1D7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="2" y="7" width="28" height="18" rx="5" fill="#26357A"/>
+    <circle cx="11" cy="16" r="5.5" fill="#F7F0E3"/>
+    <rect x="7.8" y="14.2" width="6.4" height="3.6" rx="1.8" fill="#F2B632"/>
+    <circle cx="21" cy="16" r="5.5" fill="#3B4A93"/>
+    <path d="M18.6 16.1l1.6 1.7 3.3-3.6" fill="none" stroke="#F7F0E3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

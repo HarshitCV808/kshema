@@ -1,9 +1,9 @@
 {
-  "name": "Kshema: family health notebook",
+  "name": "Kshema: family health companion",
   "short_name": "Kshema",
   "start_url": "./#today",
   "display": "standalone",
-  "background_color": "#FBFCFE",
-  "theme_color": "#FBFCFE",
+  "background_color": "#F7F0E3",
+  "theme_color": "#F7F0E3",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

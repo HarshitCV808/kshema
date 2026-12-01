@@ -5,7 +5,7 @@ import {
   isOngoing, migrate, perDay, rangeFlag, stockDays, toFahrenheit, todayKey, trend,
 } from "./logic.js";
 import {
-  $, ago, chips, confirmDialog, download, empty, errText, esc, field, fmtDate, fmtNum, fmtTime, fmtWhen, icon, inkTick,
+  $, ago, chips, confirmDialog, download, empty, errText, esc, field, fmtDate, fmtNum, fmtTime, fmtWhen, icon,
   loc, md, options, postJson, setLang, shrinkImage, t, toBase64, toast, uid, weekday,
 } from "./ui.js";
 
@@ -59,7 +59,7 @@ let busy = false;
 let aiProvider = "local";
 let view = "today";
 let range = 30; // readings chart window, days
-let justTicked = ""; // the dose whose tick should draw in on the next render
+const justTicked = new Set(); // doses whose bubble should pop on the next render
 
 const person = () => state.people.find((p) => p.id === state.activeId) ?? state.people[0];
 const nameOf = (p) => p.name || t(`rel_${p.relation}`);
@@ -101,9 +101,10 @@ const levelBadge = (v) => {
   return `<span class="badge lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span>`;
 };
 
-// A person's notebook cover: kraft card with a white name label, as on a school notebook.
+// A person's avatar: their colour and the first letter of their name (first grapheme, so Kannada and Hindi names work).
+const initial = (name) => [...new Intl.Segmenter().segment(name.trim())][0]?.segment.toUpperCase() ?? "";
 const cover = (p, size = "") =>
-  `<span class="cover ${size}" style="--cover:${esc(p.color || "#B98A5C")}" aria-hidden="true"><span class="cover-label">${esc(nameOf(p).slice(0, 14))}</span></span>`;
+  `<span class="cover ${size}" style="--cover:${esc(p.color || "#E9A45B")}" aria-hidden="true">${esc(initial(nameOf(p)))}</span>`;
 
 function callLinks(mental) {
   return `<ul class="calls">
@@ -147,64 +148,77 @@ function viewToday() {
   const active = p.meds.filter((m) => isActiveOn(m, key));
   let due = 0;
   let done = 0;
-  const slots = SLOTS.map((slot, s) => {
-    const rows = active.filter((m) => Number(m.pattern[s]) > 0).map((m) => {
+  // The day's doses as a blister strip: one row per time of day, one bubble per medicine.
+  const rows = SLOTS.map((slot, s) => {
+    const meds = active.filter((m) => Number(m.pattern[s]) > 0);
+    if (!meds.length) return "";
+    let slotDone = 0;
+    const cells = meds.map((m) => {
       const k = `${m.id}:${slot}`;
       const at = p.taken[key]?.[k];
       due++;
-      if (at) done++;
-      return `<li><button type="button" class="dose${at ? " is-taken" : ""}" data-action="toggle-dose" data-id="${m.id}" data-slot="${slot}" aria-pressed="${!!at}"
-        aria-label="${esc(`${m.name}, ${t(slot)}. ${at ? t("takenAt") : t("markTaken2")}`)}">
-        <span class="box" style="--pill:${esc(m.color)}">${at ? inkTick(justTicked === k) : ""}</span>
-        <span class="dose-text"><span class="dose-name">${esc(m.name)}</span><span class="dose-meta">${esc(doseLine(m, s))}</span></span>
-        <span class="dose-when">${at ? esc(new Date(at).toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" })) : ""}</span>
+      if (at) { done++; slotDone++; }
+      const when = at ? new Date(at).toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" }) : "";
+      return `<li><button type="button" class="blister${at ? " is-taken" : ""}${justTicked.has(k) ? " fresh" : ""}" data-action="toggle-dose" data-id="${m.id}" data-slot="${slot}"
+        aria-pressed="${!!at}" aria-label="${esc(`${m.name}, ${doseLine(m, s)}, ${t(slot)}. ${at ? `${t("takenAt")} ${when}` : t("markTaken2")}`)}">
+        <span class="well" style="--pill:${esc(m.color)}" aria-hidden="true"><span class="capsule"></span>${icon("check", 24)}</span>
+        <span class="b-name">${esc(m.name)}</span>
+        <span class="b-meta">${esc(at ? when : doseLine(m, s))}</span>
       </button></li>`;
     }).join("");
-    return rows
-      ? `<section class="slot" aria-labelledby="slot-${slot}"><h3 id="slot-${slot}">${esc(t(slot))} <span>${esc(fmtTime(state.settings.slotTimes[slot]))}</span></h3><ul>${rows}</ul></section>`
-      : "";
+    return `<section class="strip-row" aria-labelledby="slot-${slot}">
+      <h3 id="slot-${slot}"><span>${esc(`${t(slot)} · ${fmtTime(state.settings.slotTimes[slot])}`)}</span><span>${esc(t("ofN", { done: slotDone, due: meds.length }))}</span></h3>
+      <ul class="cells">${cells}</ul>
+    </section>`;
   }).join("");
-  justTicked = "";
+  justTicked.clear();
 
   const next = nextSlot(p, key);
-  const nextBlock = !active.length
-    ? `<div class="next empty-next"><p>${esc(t("noMedsYet"))}</p><a class="btn" href="#meds">${icon("plus")}${esc(t("addMed"))}</a></div>`
-    : next
-      ? `<div class="next${next.late ? " late" : ""}">
-          <p class="next-when">${esc(next.late ? t("overdueSlot", { slot: t(next.slot) }) : t("nextSlot", { slot: t(next.slot), time: fmtTime(state.settings.slotTimes[next.slot]) }))}</p>
-          <p class="next-meds">${next.due.map((m) => esc(`${m.name} ${m.strength}`.trim())).join(", ")}</p>
-          <button class="btn big" data-action="take-slot" data-slot="${next.slot}">${icon("check")}${esc(t("markAllTaken"))}</button>
-        </div>`
-      : `<div class="next all-done">${inkTick()}<p>${esc(t("allDone"))}</p></div>`;
+  const left = due - done;
+  const greeting = t(h < 12 ? "goodMorning" : h < 17 ? "goodAfternoon" : "goodEvening");
+  const headline = !active.length ? greeting : left === 0 ? t("allDoneHead") : left === 1 ? t("dosesLeft1") : t("dosesLeft", { n: left });
+  const nextText = next
+    ? (next.late ? t("overdueSlot", { slot: t(next.slot) }) : t("nextSlot", { slot: t(next.slot), time: fmtTime(state.settings.slotTimes[next.slot]) }))
+    : "";
+  const strip = !active.length
+    ? `<div class="empty"><p>${esc(t("noMedsYet"))}</p><div class="btn-row"><a class="btn" href="#meds">${icon("plus")}${esc(t("addMed"))}</a></div></div>`
+    : `<div class="strip${next?.late ? " late" : ""}" role="group" aria-label="${esc(t("todaysDoses"))}">
+        ${rows}
+        ${next
+          ? `<button class="btn big press" data-action="take-slot" data-slot="${next.slot}">${icon("check")}${esc(t("markSlotTaken", { slot: t(next.slot) }))}</button>`
+          : `<p class="strip-done">${icon("check")}${esc(t("allDone"))}</p>`}
+      </div>`;
 
   const latest = latestVitals(p);
   return `
   <div class="today">
     <div class="day-head">
-      <p class="date">${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))}</p>
-      <h1>${esc(t(h < 12 ? "goodMorning" : h < 17 ? "goodAfternoon" : "goodEvening"))}</h1>
-      <p class="sub">${esc(isYou(p) ? t("todayYou") : t("todayFor", { name: nameOf(p) }))}</p>
+      <h1>${esc(headline)}</h1>
+      ${nextText ? `<p class="next-line${next?.late ? " late" : ""}">${esc(nextText)}</p>` : ""}
+      <p class="sub">${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))} · ${esc(forLine(p))}</p>
     </div>
     <div class="today-grid">
       <div class="today-main">
         ${alertsFor(p, key)}
-        ${nextBlock}
-        ${due ? `<div class="progress"><span class="meter"><span style="--f:${done / due}"></span></span><span>${esc(t("dosesTaken", { done, due }))}</span></div>` : ""}
-        ${slots ? `<div class="slots">${slots}</div>` : ""}
+        ${strip}
       </div>
       <aside class="today-side">
+        <section aria-labelledby="latest-h">
+          <h2 id="latest-h" class="side-h">${esc(t("latestReadings"))}</h2>
+          ${latest.length
+            ? `<div class="vital-tiles">${latest.map((v) => {
+                const lvl = classifyVital(v);
+                return `<a class="vital-tile" href="#readings"><span class="vt-type">${esc(t(v.type))}</span>
+                  <strong>${esc(formatVital(v))}<small>${VITALS[v.type].unit}</small></strong>
+                  <span class="lvl-word lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span><span class="vt-when">${esc(ago(v.at))}</span></a>`;
+              }).join("")}</div>`
+            : `<p class="quiet">${esc(t("noReadings"))}</p>`}
+        </section>
         <nav class="quick" aria-label="${esc(t("quickActions"))}">
           <button class="quick-btn" data-action="open-vital">${icon("activity")}<span>${esc(t("logReading"))}</span></button>
           <a class="quick-btn" href="#check">${icon("stetho")}<span>${esc(t("notWell"))}</span></a>
           <a class="quick-btn" href="#id">${icon("id")}<span>${esc(t("medicalId"))}</span></a>
         </nav>
-        <section class="card">
-          <h2>${esc(t("latestReadings"))}</h2>
-          ${latest.length ? `<ul class="mini-vitals">${latest.map((v) => `<li><span class="mv-type">${esc(t(v.type))}</span>
-            <span class="mv-val"><strong>${esc(formatVital(v))}</strong> ${VITALS[v.type].unit}</span>${levelBadge(v)}
-            <span class="mv-when">${esc(ago(v.at))}</span></li>`).join("")}</ul>`
-            : `<p class="quiet">${esc(t("noReadings"))}</p>`}
-        </section>
         ${reminderCard()}
       </aside>
     </div>
@@ -1155,7 +1169,7 @@ function toggleDose(id, slot) {
     if (tracked) m.stock += n;
   } else {
     day[k] = Date.now();
-    justTicked = k;
+    justTicked.add(k);
     if (tracked) m.stock = Math.max(0, m.stock - n);
   }
 }

@@ -1,98 +1,74 @@
-# Kshema design: the family health notebook
+# Kshema design: the family's blister pack (Haldi and indigo)
 
-Kshema looks like a notebook a grown-up child keeps for their parents' health: white paper, ballpoint-blue writing, a green tick when a dose is taken, and a kraft cover for each person. It is an **Operate** surface. The look comes from type, colour and one signature move. The controls are standard so they stay easy to use.
+Today's doses are a foil blister strip: one bubble per dose, in the tablet's own colour, popped when taken. Around it the app is warm cream paper, indigo for actions, turmeric (haldi) for what needs a look, red only for danger. It is an **Operate** surface: the look lives in type, colour, the strip and one motion; controls stay standard. Chosen 1 Dec 2026 from three mocked directions and four palettes; it replaces the Family Health Notebook.
 
 ## Colors
 
-Every token is set in `public/styles.css` with `light-dark()`. Dark mode uses its own values, not inverted ones.
+Tokens live in `public/styles.css` and use `light-dark()`. Dark mode has its own values, not inverted ones.
 
 | Token | Light | Dark | Job |
 |---|---|---|---|
-| `--paper` / `--sheet` | #fbfcfe / #ffffff | #10141f / #171c2a | Page and card surfaces |
-| `--ink` / `--ink-2` | #1b2337 / #4a5470 | #e8ecf6 / #a9b2c8 | Text and secondary text |
-| `--blue` | #2340a8 | #9ab0ff | Actions, links, the current tab (ballpoint ink) |
-| `--green` | #1d7a4a | #6fd39c | Done: ticks, taken times, in-range readings |
-| `--red` | #c4162a | #ff8f8f | Danger only: Emergency, red-flag cards, high lab values |
-| `--sticky` | #ffe58a | #4a3d0e | Reminders such as refills and upcoming visits (sticky notes) |
-| `--amber` | #8a5a0b | #f0b85a | "Watch" readings, as-needed medicines |
-| `--series-1` / `--series-2` | blue / ochre | | The two lines of the BP chart (upper and lower) |
+| `--paper` / `--tile` / `--tile-2` | #f7f0e3 / #fffbf3 / #efe5d2 | #15131c / #211e2a / #2b2736 | Page, raised tiles, sunken controls |
+| `--ink` / `--ink-2` | #1f1a33 / #5c5444 | #f4efe6 / #bdb5a6 | Text and secondary text |
+| `--indigo` | #26357a | #aab6ff | Buttons, links, the dock, chosen options |
+| `--haldi` | #f2b632 | #f2b632 | Active dock tab, text selection, visit dates |
+| `--haldi-soft` / `--haldi-ink` | #fae5b0 / #4a3500 | #3b3015 / #f6d27a | Reminder tiles (refills, visits) |
+| `--green` | #1d7347 | #74d6a1 | Taken, in range, adherence bars |
+| `--amber` | #8a5300 | #f0b85a | "Watch" readings, late doses |
+| `--red` | #c81e2b | #ff9090 | Danger and Emergency only |
+| `--foil-1…4`, `--bubble-*`, `--well` | warm silver | dusk purple-grey | The blister strip and its bubbles |
 
-The rules:
-- Red is never used for decoration.
-- Every status colour comes with a word ("High", "In range") and, where it fits, an icon.
-- Kraft covers get their colour from the person, not from rank.
+Rules:
+- Red never decorates; Emergency is always solid red with its word.
+- Every status colour comes with a word ("Slightly high", "In range").
+- Tablet colours (`PILL_COLORS` in `app.js`) follow the medicine everywhere: bubble capsule, medicine list, chart-free.
 
 ## Typography
 
-All fonts are self-hosted in `public/fonts` (Latin, Kannada and Devanagari subsets), so they work offline.
-
-- **Baloo 2 / Baloo Tamma 2** for headings: rounded and friendly, with Kannada support.
-- **Hind / Hind Mysuru** for body text, at 17px. Under `data-text="large"` it rises to 125%.
-- **Kalam** for handwritten accents only: the date on Today, the time a dose was taken, the name on each cover.
-
-`:lang(kn)` swaps in the Kannada families.
+All fonts are self-hosted in `public/fonts`, so they work offline.
+- **Bricolage Grotesque** (variable, 200 to 800) for headings, big numbers, buttons and the dock. Latin only; Kannada and Devanagari glyphs fall through to Baloo Tamma 2 and Baloo 2.
+- **Hind / Hind Mysuru** for 17px body text; `:lang(kn)` puts Hind Mysuru first.
+- Headlines go large and tight: Today's headline is `clamp(2.5rem, 9vw, 3.6rem)` at -0.035em. `data-text="large"` raises everything to 125%.
 
 ## Components
 
-All live in `public/styles.css`. Radius is `--r` (14px) unless noted; every interactive target is at least 44px tall.
+All live in `public/styles.css`. Tiles use `--r` (16px) and one elevation (`--lift`), never a border plus a shadow. Every target is at least 44px.
 
 | Component | Class | Rules |
 |---|---|---|
-| Button | `.btn` | Ballpoint blue, 46px tall, 12px radius, presses to 0.97. Variants: `.quiet` (sheet with a strong line), `.danger` (red, destructive or emergency only), `.small` (40px), `.big` (54px). Always icon plus word. |
-| Card | `.card` | Sheet surface, 1px line, 16px x 18px padding. `.card.soft` is the blue-tinted callout (next dose). |
-| Sticky note | `.note` | Yellow `--sticky` with a dog-ear corner (4px 4px 4px 14px) and a small drop shadow, for reminders only. `.note.danger` drops the paper look for a plain red-soft panel. |
-| Notebook cover | `.cover`, `.cover.lg` | Kraft colour per person with a spine shadow and a white Kalam label. 34x40px in the header, 60x72px in Family. |
-| Dose row | `.dose`, `.box`, `.dose-when` | A checkbox square that fills with the green ink tick; the taken time is in Kalam green. Taken rows dim their name. |
-| Status badge | `.badge` + `.lvl-watch`, `.lvl-high`, `.lvl-low`, `.lvl-urgent` | Pill with a word (In range, Slightly high, High, Low, Urgent). Green, amber, red-soft, sky; urgent is solid red. |
-| Segmented control | `.seg` | Radio group on `--sheet-2`; the chosen option lifts onto the sheet in blue. Used for language, theme, text size and chart range. |
-| Chip | `.chip`, `.chip-btn` | Pill checkboxes and radios for the symptom check, and suggestion buttons in Ask. |
-| Quick action | `.quick-btn` | Three-up icon-over-word tiles on Today (Log reading, Not feeling well, Medical ID). |
-| Medical ID | `.id-card` | 18px radius, header on `--sheet-2` with the blood group in a red outlined box, definition list below. |
-| Sheet and dialogs | `dialog`, `#sheet`, `#emergency`, `#confirm` | Bottom sheets on phones, centred 600px cards from 640px up. Emergency uses red heading and red call buttons, no border accent. |
+| Blister strip | `.strip`, `.strip-row`, `.cells`, `.blister`, `.well`, `.capsule` | Foil gradient tile; a row per time of day with "n of m"; each dose a 64px bubble with its tablet, name and dose; taken = popped well with a check and the time in green. |
+| Dock | `.tabs` | Floating indigo pill at the bottom on every width; active tab is haldi. Icon and word always. |
+| Button | `.btn` | Indigo, 48px, 14px radius, Bricolage 700, presses to 0.97. `.quiet` (sunken tile), `.danger` (red), `.small`, `.big`. |
+| Tile | `.card`, `.vital-tile`, `.med`, `.menu a` | Cream tile, 16px radius, `--lift` shadow, lifts 2px on hover where it is a link. |
+| Reminder | `.note` | Haldi-soft tile with an icon; `.note.danger` is red-soft. |
+| Avatar | `.cover`, `.cover.lg` | Circle in the person's colour with their first grapheme (works for Kannada and Hindi names). |
+| Tablet | `.med-dot` | The medicine's capsule, tilted, in its colour. |
+| Level | `.badge`, `.lvl-word` | Word plus colour: green, amber, red, sky; urgent is solid red. |
+| Segmented control | `.seg` | Sunken tile; the chosen option turns indigo. |
+| Medical ID | `.id-card` | Indigo header with the blood group on a cream chip in red. |
+| Sheets | `dialog` | Paper sheets from the bottom on phones, centred 600px cards from 640px. |
 
 ## Signature move
 
-When a dose is marked taken, a green ink tick draws itself stroke by stroke (`.ink-tick.fresh`, stroke-dashoffset). This is the only decorative motion. Under `prefers-reduced-motion` it appears already drawn.
+Tapping a dose (or "mark all taken") pops its bubble: the well presses in (0.42s, exponential ease-out), the tablet tilts and drops out, and a check settles in, then the time appears. It is the only decorative motion. Under `prefers-reduced-motion` the bubble shows popped at once.
 
 ## Layout
 
-- **Phone:** a top bar (person chip, search, Emergency with its label always visible) and five bottom tabs with icon and word.
-- **≥900px:** the tabs become a left rail and content sits beside it, up to 1340px wide.
-- **Sheets and dialogs:** bottom sheets on phones, centred cards on desktop.
-- **Print:** the doctor summary and the medical ID print cleanly. The nav and other chrome are hidden.
+- Phone: top bar (avatar chip, search, Emergency with its label), content, floating dock.
+- 900px and up: the same dock, centred; the top bar aligns to the 1120px content column; Today splits into strip (left) and readings, quick actions and reminders (right).
+- Print: the doctor summary and medical ID print clean, without the dock or top bar.
 
 ## Charts
 
-- Readings are drawn as inline SVG on graph paper (a measurement surface, so the grid is data, not decoration).
-- A green band shows the usual healthy range. BP uses two series with a legend.
-- Under each chart is a stat row: average, highest, lowest, in range.
-- In the 7-day adherence bars, hatching marks days with no doses due.
+Readings are inline SVG on a plain paper panel: indigo for upper BP, amber-brown for lower, a green band for the usual range, a stat row beneath. In the 7-day adherence bars, hatching marks days with no doses due.
 
 ## Accessibility
 
-- Icons always come with words.
-- Targets are at least 44px and focus rings are visible.
-- `aria-live` is used for search results and chat replies.
-- Every dialog is a real `<dialog>`.
-- There is a large-text setting and a skip link.
-- The interface is translated into English, Kannada and Hindi.
-- An offline app shell is served through a service worker.
+Icons always with words; 44px targets; themed focus ring (indigo, haldi on dark and in the dock); each bubble is a button with `aria-pressed` and a full label ("Metformin, 1 tab, 500 mg, After food, Night. Mark as taken"); large-text setting; English, Kannada and Hindi; offline app shell.
 
-## Finish review (30 Nov 2026)
+## Finish review (1 Dec 2026)
 
-- **Checked:**
-  - Screens: every view (Today, Medicines, Readings, Ask, Symptom check, Family, Medical ID, Doctor summary, Lab reports, Settings, Help).
-  - Sheets: welcome, person switcher, search, emergency.
-  - Conditions: phone at 390px and desktop at 1440px, light and dark mode, English and Kannada.
-- **Fixed in this pass:**
-  - Header overflow on phones.
-  - Desktop gap between the rail and the content.
-  - The emergency card stretching the page because `nowrap` leaked from the lab-flag style.
-  - Search returning nothing because of a duplicate input id.
-  - "1 medicines".
-  - A thick accent border on the rounded emergency sheet.
-- **Detector:** four advisories remain, all deliberate:
-  - the chart grid (a measurement surface)
-  - the hatched "no doses" bar (texture that encodes data)
-  - the typing dots (shown only while a reply is generating)
-- **Verdict:** ships. No raster images ship; every icon and cover is SVG or CSS.
+- Checked every screen at 390px and 1440px, light and dark, English and Kannada, plus the welcome, switcher, add-medicine and emergency sheets, and a tap on a dose (pressed, animated, time shown, headline updated).
+- Fixed in this pass: mid-word breaks in bubble names, dock labels spilling out of the active pill, stretched avatars in the switcher, leftover "notebook" wording in three languages, a doubled strength in the dose label, an overshoot curve on the pop.
+- Detector: one advisory left, the hatched "no doses due" bars (texture that carries data).
+- Verdict: ships.

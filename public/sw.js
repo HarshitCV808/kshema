@@ -1,6 +1,6 @@
 // Offline support: the app shell is cached, so medicines and readings work without internet.
 // Health data already lives in the browser; only the AI (/api/*) needs a connection.
-const CACHE = "kshema-v2";
+const CACHE = "kshema-v3";
 const SHELL = [
   "./", "index.html", "styles.css", "fonts.css", "app.js", "ui.js", "logic.js", "i18n.js", "strings-extra.js",
   "icon.svg", "manifest.webmanifest",

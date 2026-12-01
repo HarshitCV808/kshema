@@ -38,7 +38,7 @@ Name: Kshema (ಕ್ಷೇಮ, "well-being"). No purple or violet, no emoji as i
 
 ## Evidence on Hand
 
-Fictional sample reports in `samples/`. Test results: 17 automated test groups; 21 of 21 lab values read correctly in testing. No real patients, testimonials or clinical validation exist; never claim them.
+Fictional sample reports in `samples/`. Test results: 21 automated tests; 21 of 21 lab values read correctly in testing. No real patients, testimonials or clinical validation exist; never claim them.
 
 ## Product Principles
 

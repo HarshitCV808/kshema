@@ -68,9 +68,6 @@ const ICONS = {
 export const icon = (name, size = 20) =>
   `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
-// The signature mark: a hand-drawn green ink tick. Its stroke draws in when it first appears.
-export const inkTick = (fresh = false) =>
-  `<svg class="ink-tick${fresh ? " fresh" : ""}" viewBox="0 0 40 40" aria-hidden="true"><path d="M8 21 C11 24 14 28 16 31 C21 21 27 13 34 7" pathLength="1"/></svg>`;
 
 let fieldSeq = 0;
 // A control with a linked label and optional hint.
