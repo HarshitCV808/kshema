@@ -86,8 +86,10 @@ const SYNCED = "kshema.synced"; // when this device last matched the account
 const DIRTY = "kshema.unsynced"; // this device has changes the account hasn't received yet (survives reloads)
 let pushTimer = 0;
 let unsynced = localStorage.getItem(DIRTY) === "1";
+let edits = 0; // counts changes, so an upload that was already on its way can't mark a newer change as sent
 
 function queuePush() {
+  edits++;
   unsynced = true;
   localStorage.setItem(DIRTY, "1");
   clearTimeout(pushTimer);
@@ -97,8 +99,10 @@ function queuePush() {
 async function flushPush() {
   clearTimeout(pushTimer);
   if (!unsynced || !currentUser() || !cloudReady()) return;
+  const sending = edits;
   try {
     localStorage.setItem(SYNCED, await push(state));
+    if (sending !== edits) return; // changed during the upload: the newer change's own timer sends it
     unsynced = false;
     localStorage.removeItem(DIRTY);
   } catch (e) {
