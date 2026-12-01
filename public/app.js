@@ -155,6 +155,7 @@ function viewToday() {
     const meds = active.filter((m) => Number(m.pattern[s]) > 0);
     if (!meds.length) return "";
     let slotDone = 0;
+    const bumped = meds.some((m) => justTicked.has(`${m.id}:${slot}`));
     const cells = meds.map((m) => {
       const k = `${m.id}:${slot}`;
       const at = p.taken[key]?.[k];
@@ -169,7 +170,7 @@ function viewToday() {
       </button></li>`;
     }).join("");
     return `<section class="strip-row" aria-labelledby="slot-${slot}">
-      <h3 id="slot-${slot}"><span>${esc(`${t(slot)} · ${fmtTime(state.settings.slotTimes[slot])}`)}</span><span>${esc(t("ofN", { done: slotDone, due: meds.length }))}</span></h3>
+      <h3 id="slot-${slot}"><span>${esc(`${t(slot)} · ${fmtTime(state.settings.slotTimes[slot])}`)}</span><span class="${bumped ? "bump" : ""}">${esc(t("ofN", { done: slotDone, due: meds.length }))}</span></h3>
       <ul class="cells">${cells}</ul>
     </section>`;
   }).join("");
@@ -178,7 +179,9 @@ function viewToday() {
   const next = nextSlot(p, key);
   const left = due - done;
   const greeting = t(h < 12 ? "goodMorning" : h < 17 ? "goodAfternoon" : "goodEvening");
-  const headline = !active.length ? greeting : left === 0 ? t("allDoneHead") : left === 1 ? t("dosesLeft1") : t("dosesLeft", { n: left });
+  // The count is wrapped so it can roll to its new value when a dose is taken.
+  const counted = (key) => esc(t(key, { n: "\u0000" })).replace("\u0000", `<span class="roll" data-n="${left}">${left}</span>`);
+  const headline = !active.length ? esc(greeting) : left === 0 ? esc(t("allDoneHead")) : counted(left === 1 ? "dosesLeft1" : "dosesLeft");
   const nextText = next
     ? (next.late ? t("overdueSlot", { slot: t(next.slot) }) : t("nextSlot", { slot: t(next.slot), time: fmtTime(state.settings.slotTimes[next.slot]) }))
     : "";
@@ -200,7 +203,7 @@ function viewToday() {
   return `
   <div class="today">
     <div class="day-head">
-      <h1>${esc(headline)}</h1>
+      <h1>${headline}</h1>
       ${nextText ? `<p class="next-line${next?.late ? " late" : ""}">${esc(nextText)}</p>` : ""}
       <p class="sub">${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))} · ${esc(forLine(p))}</p>
     </div>
@@ -216,7 +219,7 @@ function viewToday() {
           ${latest.length
             ? `<div class="vital-tiles">${latest.map((v) => {
                 const lvl = classifyVital(v);
-                return `<a class="vital-tile" href="#readings"><span class="vt-type">${esc(t(v.type))}</span>
+                return `<a class="vital-tile lvl-${lvl}" href="#readings"><span class="vt-type">${esc(t(v.type))}</span>
                   <strong>${esc(formatVital(v))}<small>${VITALS[v.type].unit}</small></strong>
                   <span class="lvl-word lvl-${lvl}">${esc(t(`lvl_${lvl}`))}</span><span class="vt-when">${esc(ago(v.at))}</span></a>`;
               }).join("")}</div>`
@@ -247,8 +250,8 @@ function medRow(m, key) {
   const days = stockDays(m);
   const ended = m.end && m.end < key;
   const label = SLOTS.map((s, i) => `${t(s)} ${m.pattern[i]}`).join(", ");
-  return `<article class="med${ended ? " ended" : ""}">
-    <span class="med-dot" style="--pill:${esc(m.color)}" aria-hidden="true"></span>
+  return `<article class="med${ended ? " ended" : ""}" style="--pill:${esc(m.color)}">
+    <span class="med-dot" aria-hidden="true"></span>
     <div class="med-body">
       <h3>${esc(m.name)} ${m.strength ? `<small>${esc(m.strength)}</small>` : ""}</h3>
       ${perDay(m)
@@ -348,7 +351,7 @@ function viewReadings() {
     const last = p.vitals.filter((v) => v.type === type).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
     if (!last) return "";
     const tr = trend(p.vitals, type, range);
-    return `<section class="card reading">
+    return `<section class="card reading lvl-${classifyVital(last)}">
       <div class="card-head"><h2>${esc(t(type))}</h2>${levelBadge(last)}</div>
       <p class="big-val"><strong>${esc(formatVital(last))}</strong> ${VITALS[type].unit}<span class="quiet small"> ${esc(ago(last.at))}${last.context ? `, ${esc(t(last.context))}` : ""}</span></p>
       ${chart(tr, type)}
@@ -398,7 +401,6 @@ function viewAsk() {
         .map((k) => `<button class="chip-btn" data-action="suggest" data-text="${esc(t(k))}">${esc(t(k))}</button>`).join("")}</div></div>`;
   return `<div class="ask">
     ${pageHead(t("navAsk"), p.chat.length ? `<button class="btn quiet small" data-action="clear-chat"${busy ? " disabled" : ""}>${esc(t("clearChat"))}</button>` : "", esc(forLine(p)))}
-    ${aiProvider === "gemini" ? `<p class="demo-note" role="note">${esc(t("demoNotice"))}</p>` : ""}
     <a class="check-cta" href="#check">${icon("stetho", 22)}<span><strong>${esc(t("notWell"))}</strong>${esc(t("checkCta"))}</span>${icon("chevron", 18)}</a>
     <div id="chat-log" class="chat-log" aria-live="polite" aria-busy="${busy}">${intro}${p.chat.map(msgHtml).join("")}</div>
     <form id="composer" class="composer">
@@ -711,7 +713,7 @@ function viewReports() {
 function viewFamily() {
   return `${backLink()}${pageHead(t("nav_family"), `<button class="btn" data-action="open-person">${icon("plus")}${esc(t("addPerson"))}</button>`)}
     <p class="quiet">${esc(t("familyHint"))}</p>
-    <ul class="family">${state.people.map((p) => `<li class="card person${p.id === state.activeId ? " active" : ""}">
+    <ul class="family">${state.people.map((p) => `<li class="card person${p.id === state.activeId ? " active" : ""}" style="--cover:${esc(p.color || "#E9A45B")}">
       ${cover(p, "lg")}
       <div class="person-body"><h3>${esc(nameOf(p))}</h3><p class="quiet small">${esc([t(`rel_${p.relation}`), p.profile.age && t("ageN", { n: p.profile.age }), p.profile.blood].filter(Boolean).join(", "))}</p>
         <p class="quiet small">${esc(t("countLine", { meds: p.meds.length, readings: p.vitals.length }))}</p></div>
@@ -860,17 +862,65 @@ function render() {
   $("#search-btn").innerHTML = icon("search");
   $(".sos").innerHTML = `${icon("phone", 18)}<span>${esc(t("sos"))}</span>`;
   $(".sos").setAttribute("aria-label", t("sos"));
-  const tab = TAB_OF[view] || view;
-  $("#tabs").innerHTML = NAV.map(([id, ic, label]) =>
-    `<a href="#${id}"${id === tab ? ' aria-current="page"' : ""}>${icon(ic, 22)}<span>${esc(t(label))}</span></a>`).join("");
+  renderDock();
   $("#main").innerHTML = VIEWS[view]();
+  rollCount();
   if (view === "ask") $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
 }
 
+// The dock is built once per language. A turmeric copy of it sits on top, clipped to the active tab,
+// so moving the clip slides the highlight and its colours change in one piece.
+function renderDock() {
+  const nav = $("#tabs");
+  const tab = TAB_OF[view] || view;
+  if (nav.dataset.lang !== state.settings.lang) {
+    const links = NAV.map(([id, ic, label]) => `<a href="#${id}" data-tab="${id}">${icon(ic, 22)}<span>${esc(t(label))}</span></a>`).join("");
+    nav.innerHTML = `<div class="dock-links">${links}</div><div class="dock-active" aria-hidden="true" inert>${links}</div>`;
+    nav.dataset.lang = state.settings.lang;
+    nav.classList.add("still");
+  }
+  nav.querySelectorAll(".dock-links a").forEach((a) => (a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  placeDock();
+  requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.remove("still")));
+}
+
+function placeDock() {
+  const nav = $("#tabs");
+  const a = nav.querySelector(".dock-links [aria-current]");
+  const copy = nav.querySelector(".dock-active");
+  if (!a || !copy) return;
+  const right = a.parentElement.offsetWidth - a.offsetLeft - a.offsetWidth;
+  copy.style.clipPath = `inset(0 ${right}px 0 ${a.offsetLeft}px round 999px)`;
+}
+addEventListener("resize", placeDock);
+document.fonts?.ready.then(placeDock);
+
+// The doses-left number rolls to its new value instead of swapping.
+let lastLeft = null;
+function rollCount() {
+  const el = $(".day-head .roll");
+  const n = el ? Number(el.dataset.n) : null;
+  if (el && lastLeft !== null && n !== lastLeft && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const dir = n < lastLeft ? -1 : 1;
+    el.animate(
+      [{ transform: `translateY(${dir * 45}%)`, opacity: 0, filter: "blur(3px)" }, { transform: "none", opacity: 1, filter: "none" }],
+      { duration: 280, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+    );
+  }
+  lastLeft = n;
+}
+
+let enterTimer = 0;
 function route(focus = true) {
   if ($("#sheet").open && !sheetLocked) $("#sheet").close();
   const v = location.hash.slice(1);
   view = VIEWS[v] ? v : "today";
+  lastLeft = null;
+  // Screens stagger in only when opened, never on the re-renders that follow a tap.
+  const main = $("#main");
+  main.classList.add("enter");
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => main.classList.remove("enter"), 700);
   render();
   if (focus) {
     $("#main").focus({ preventScroll: true });

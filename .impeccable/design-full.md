@@ -83,3 +83,17 @@ Icons always with words; 44px targets; themed focus ring (indigo, haldi on dark 
 - From "10 niche design hacks": concentric radii, alpha borders, OKLCH gradients, a blurred icon swap on the dose check, dark-mode depth (higher is lighter). Already in place: `dvh` units.
 - From the "AI slop" checklists: fewer pills, no wall of cards on More, a privacy and terms page; already true: no purple gradients, no emoji icons, no fake metrics or reviews, no em dashes, a real favicon.
 - Checked at 390px and 1440px, light and dark, plus the first-run demo flow. Detector: only the hatched "no doses due" bars remain (data texture). Verdict: ships.
+
+## Third pass (1 Dec 2026): less bland, livelier
+
+Chosen by the user after "the UI still looks a bit bland":
+- **Indigo band** (`--band` #26357a, dark #232a66): the top bar and each screen's title sit on indigo, with the headline in cream and the key number in turmeric (`.roll`); the page meets it with a 26px rounded cream edge (`.page-head::after`). Buttons in the band are turmeric; quiet ones are see-through white. The browser bar matches the band.
+- **Colour with meaning**: medicine cards are tinted with their tablet colour, reading tiles and cards with their level (green, amber, red, sky), family cards with the person's colour, and each More row has its own colour chip.
+- **Motion** (from the "20 practical animation tips" video, built with the animate and emil-design-eng rules; curves `--ease-out` cubic-bezier(0.23, 1, 0.32, 1), `--ease-in-out` (0.77, 0, 0.175, 1), `--ease-drawer` (0.32, 0.72, 0, 1)):
+  - screens stagger in only when opened (band first, then content, then bubbles; 320ms, 40 to 35ms steps), never on re-renders after a tap
+  - the dock's turmeric highlight is a clipped copy of the bar, so it slides between tabs (clip-path, 280ms ease-in-out)
+  - the doses-left number rolls to its new value (WAAPI, 280ms, with a 3px blur), and the slot counter bumps 1 to 1.3 to 1
+  - sheets rise with the drawer curve (460ms) and leave faster (200ms); on desktop they scale from 0.96, never from 0
+  - every pressable tile scales to 0.97 on press; hover lifts only with a mouse (`hover: hover` and `pointer: fine`)
+  - reduced motion keeps a 200ms fade, no movement
+  - Skipped on purpose: moving along arcs (nothing in Kshema travels diagonally).
