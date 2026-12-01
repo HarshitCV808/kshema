@@ -266,3 +266,12 @@ export function demoFamily(now = new Date()) {
   };
   return [amma, appa];
 }
+
+// What signing in does with the records already on this device. An account with nothing saved takes
+// this device's records; an empty device, or one already holding this account, takes the account's;
+// anything else (a guest's or another account's records) needs the person to choose.
+export function syncPlan({ localBlank, localOwner, remoteExists }, userId) {
+  if (!remoteExists) return "upload";
+  if (localBlank || localOwner === userId) return "download";
+  return "ask";
+}

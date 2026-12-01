@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  adherence, addDays, adviceKey, classifyVital, demoFamily, dueReminders, isActiveOn, migrate, perDay, rangeFlag, stockDays, toFahrenheit, todayKey, trend,
+  adherence, addDays, adviceKey, classifyVital, demoFamily, dueReminders, isActiveOn, migrate, perDay, rangeFlag, stockDays, syncPlan, toFahrenheit, todayKey, trend,
 } from "../public/logic.js";
 import { findRedFlags } from "../lib/redflags.js";
 import { cleanMessages, latestUserText } from "../server.js";
@@ -194,4 +194,13 @@ test("demo family is complete, dated around today, and has doses due today", () 
   assert.equal(amma.appts[0].date, "2026-12-02");
   assert.match(amma.profile.emergencyPhone, /^\+91 0+ 0+$/, "demo phone number cannot ring anyone");
   assert.ok(amma.vitals.every((v) => new Date(v.at) <= now));
+});
+
+test("signing in never silently overwrites someone else's records", () => {
+  eq(syncPlan({ localBlank: false, localOwner: undefined, remoteExists: false }, "u1"), "upload"); // guest's records become the new account's
+  eq(syncPlan({ localBlank: true, localOwner: undefined, remoteExists: true }, "u1"), "download"); // fresh device
+  eq(syncPlan({ localBlank: false, localOwner: "u1", remoteExists: true }, "u1"), "download"); // same account again
+  eq(syncPlan({ localBlank: false, localOwner: undefined, remoteExists: true }, "u1"), "ask"); // guest records and an existing account
+  eq(syncPlan({ localBlank: false, localOwner: "u2", remoteExists: true }, "u1"), "ask"); // another account's records
+  function eq(a, b) { assert.equal(a, b); }
 });

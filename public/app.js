@@ -2,8 +2,9 @@ import { STRINGS } from "./i18n.js";
 import "./strings-extra.js";
 import {
   RELATIONS, SLOTS, VITALS, addDays, adherence, adviceKey, classifyVital, demoFamily, dueReminders, formatVital, isActiveOn,
-  isOngoing, migrate, perDay, rangeFlag, stockDays, toFahrenheit, todayKey, trend,
+  isOngoing, migrate, perDay, rangeFlag, stockDays, syncPlan, toFahrenheit, todayKey, trend,
 } from "./logic.js";
+import { cloudReady, currentUser, initCloud, pull, push, sendReset, signIn, signOut, signUp, wipe } from "./cloud.js";
 import {
   $, ago, chips, confirmDialog, download, empty, errText, esc, field, fmtDate, fmtNum, fmtTime, fmtWhen, icon,
   loc, md, options, postJson, setLang, shrinkImage, t, toBase64, toast, uid, weekday,
@@ -75,6 +76,121 @@ function save() {
   } catch {
     toast(t("storageFull"));
   }
+  if (cloudReady() && currentUser()) queuePush();
+}
+
+// ---------- account sync: this browser keeps a copy, the account keeps the master ----------
+
+const SYNCED = "kshema.synced"; // when this device last matched the account
+let pushTimer = 0;
+let unsynced = false;
+
+function queuePush() {
+  unsynced = true;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(flushPush, 1200);
+}
+
+async function flushPush() {
+  clearTimeout(pushTimer);
+  if (!unsynced || !currentUser()) return;
+  try {
+    localStorage.setItem(SYNCED, await push(state));
+    unsynced = false;
+  } catch (e) {
+    if (e.message === "signed_out") toast(t("authSignedOut"));
+    // offline or a server error: the change stays here and goes up on the next save or when back online
+  }
+}
+addEventListener("online", () => unsynced && flushPush());
+
+// On sign-in: take the account's records, give it this device's, or ask (see syncPlan).
+async function syncDown() {
+  const user = currentUser();
+  const row = await pull();
+  const plan = syncPlan({ localBlank: isBlank(), localOwner: state.owner, remoteExists: !!row }, user.id);
+  if (plan === "ask" && !(await confirmDialog(t("replaceLocal"), { okLabel: t("useAccount"), danger: false }))) {
+    await signOut();
+    state.settings.guest = true;
+    save();
+    return toast(t("signedOut"));
+  }
+  if (plan === "upload") {
+    state.owner = user.id;
+    save();
+    await flushPush();
+  } else {
+    const lang = state.settings.lang;
+    state = normalize(row.data);
+    state.owner = user.id;
+    state.settings.lang ||= lang;
+    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(SYNCED, row.updated_at);
+  }
+  render();
+}
+
+// Coming back to the tab picks up changes made on another device, unless this one has unsent changes.
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !cloudReady() || !currentUser() || unsynced || busy) return;
+  const row = await pull().catch(() => null);
+  if (row && row.updated_at > (localStorage.getItem(SYNCED) || "") && !$("dialog[open]")) {
+    state = normalize(row.data);
+    state.owner = currentUser().id;
+    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(SYNCED, row.updated_at);
+    render();
+  }
+});
+
+let authMode = "in";
+function openSignIn() {
+  const up = authMode === "up";
+  openSheet(t("signInTitle"), `
+    <p>${esc(t("signInBody"))}</p>
+    <div class="seg" role="radiogroup" aria-label="${esc(t("signInTitle"))}">
+      <button type="button" role="radio" aria-checked="${!up}" data-action="auth-mode" data-v="in">${esc(t("signInTab"))}</button>
+      <button type="button" role="radio" aria-checked="${up}" data-action="auth-mode" data-v="up">${esc(t("signUpTab"))}</button></div>
+    ${field(t("email"), `<input type="email" name="email" autocomplete="email" required>`)}
+    ${field(t("password"), `<input type="password" name="password" minlength="6" autocomplete="${up ? "new-password" : "current-password"}" required>`, up ? t("passwordHint") : "")}
+    <p class="auth-error" role="alert"></p>
+    ${up ? "" : `<button type="button" class="link-btn" data-action="forgot">${esc(t("forgot"))}</button>`}
+    <div class="demo-offer">
+      <button type="button" class="btn quiet" data-action="guest">${esc(t("guest"))}</button>
+      ${isBlank() ? `<button type="button" class="btn quiet" data-action="load-demo">${icon("users")}${esc(t("tryDemo"))}</button>` : ""}
+      <p class="hint">${esc(t("guestHint"))}</p></div>`,
+  async (fd) => {
+    const email = String(fd.get("email")).trim();
+    try {
+      await (up ? signUp : signIn)(email, String(fd.get("password")));
+      await syncDown();
+    } catch (e) {
+      $("#sheet .auth-error").textContent = errText(e.message);
+      return false; // keep the sheet open to try again
+    }
+    sheetLocked = false;
+    toast(t("signedInAs", { email }));
+    if (!state.settings.consent) setTimeout(openWelcome);
+  }, { submitLabel: up ? t("signUpTab") : t("signInTab"), locked: !currentUser() && !state.settings.guest, full: !currentUser() && !state.settings.guest });
+}
+
+async function leaveAccount(wipeIt) {
+  if (!(await confirmDialog(t(wipeIt ? "wipeCloudConfirm" : "signOutConfirm"), { okLabel: t(wipeIt ? "wipeCloud" : "signOut"), danger: wipeIt }))) return;
+  try {
+    if (wipeIt) await wipe();
+    else await flushPush();
+  } catch (e) {
+    return toast(errText(e.message));
+  }
+  await signOut();
+  const lang = state.settings.lang;
+  localStorage.removeItem(KEY);
+  localStorage.removeItem(SYNCED);
+  state = blank();
+  state.settings.lang = lang;
+  location.hash = "#today";
+  render();
+  openSignIn();
 }
 
 function prune() {
@@ -170,7 +286,7 @@ function viewToday() {
       </button></li>`;
     }).join("");
     return `<section class="strip-row" aria-labelledby="slot-${slot}">
-      <h3 id="slot-${slot}"><span>${esc(`${t(slot)} · ${fmtTime(state.settings.slotTimes[slot])}`)}</span><span class="${bumped ? "bump" : ""}">${esc(t("ofN", { done: slotDone, due: meds.length }))}</span></h3>
+      <h3 id="slot-${slot}"><span>${esc(t(slot))} <time>${esc(fmtTime(state.settings.slotTimes[slot]))}</time></span><span class="${bumped ? "bump" : ""}">${esc(t("ofN", { done: slotDone, due: meds.length }))}</span></h3>
       <ul class="cells">${cells}</ul>
     </section>`;
   }).join("");
@@ -205,7 +321,7 @@ function viewToday() {
     <div class="day-head">
       <h1>${headline}</h1>
       ${nextText ? `<p class="next-line${next?.late ? " late" : ""}">${esc(nextText)}</p>` : ""}
-      <p class="sub">${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))} · ${esc(forLine(p))}</p>
+      <p class="sub"><span>${esc(new Date().toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "long" }))}</span> <span>${esc(forLine(p))}</span></p>
     </div>
     <div class="today-grid">
       <div class="today-main">
@@ -808,6 +924,12 @@ function viewSettings() {
     ${SLOTS.map((slot) => field(t(slot), `<input type="time" name="slot-${slot}" value="${esc(s.slotTimes[slot])}" required>`)).join("")}</div>
     <button class="btn quiet">${esc(t("save"))}</button></form>
   ${reminderCard()}
+  ${!cloudReady() ? "" : currentUser()
+    ? `<section class="card"><h2>${esc(t("account"))}</h2><p>${esc(t("accountOn", { email: currentUser().email }))}</p>
+        <div class="btn-row"><button class="btn quiet" data-action="sign-out">${icon("back")}${esc(t("signOut"))}</button>
+        <button class="btn quiet danger-text" data-action="wipe-cloud">${icon("trash")}${esc(t("wipeCloud"))}</button></div></section>`
+    : `<section class="card soft"><h2>${esc(t("account"))}</h2><p>${esc(t("accountPitch"))}</p>
+        <button class="btn" data-action="open-signin">${icon("lock")}${esc(t("openSignIn"))}</button></section>`}
   <section class="card"><h2>${esc(t("yourData"))}</h2><p class="quiet">${esc(t("privacy"))}</p>
     <div class="btn-row">
       <button class="btn quiet" data-action="export">${icon("download")}${esc(t("exportData"))}</button>
@@ -819,7 +941,7 @@ function viewSettings() {
 // Privacy and terms: what is stored where, what goes to the AI, and what Kshema is not.
 function privacyHtml() {
   const list = (keys) => `<ul>${keys.filter(Boolean).map((k) => `<li>${esc(t(k))}</li>`).join("")}</ul>`;
-  return `<section class="card prose"><h2>${esc(t("privacyH"))}</h2>${list(["pv1", "pv2", aiProvider === "gemini" && "pv2g", "pv3"])}</section>
+  return `<section class="card prose"><h2>${esc(t("privacyH"))}</h2>${list(["pv1", cloudReady() && "pv4", "pv2", aiProvider === "gemini" && "pv2g", "pv3"])}</section>
     <section class="card prose"><h2>${esc(t("termsH"))}</h2>${list(["tm1", "tm2", "tm3"])}</section>`;
 }
 
@@ -933,8 +1055,9 @@ function route(focus = true) {
 let sheetSubmit = null;
 let sheetLocked = false;
 
-function openSheet(title, body, onSubmit, { submitLabel = t("save"), locked = false } = {}) {
+function openSheet(title, body, onSubmit, { submitLabel = t("save"), locked = false, full = false } = {}) {
   const d = $("#sheet");
+  d.classList.toggle("full", full); // a full-screen page rather than a sheet (first-visit sign-in)
   sheetSubmit = onSubmit;
   sheetLocked = locked;
   d.innerHTML = `<form class="sheet-form">
@@ -1320,11 +1443,32 @@ document.addEventListener("click", async (e) => {
       checkReminders();
       return render();
     case "export": return download(`kshema-${todayKey()}.json`, JSON.stringify(state, null, 2), "application/json");
+    case "auth-mode":
+      authMode = el.dataset.v;
+      return openSignIn();
+    case "forgot": {
+      const email = $("#sheet [name=email]")?.value.trim();
+      if (!email) return ($("#sheet .auth-error").textContent = t("needEmail"));
+      return sendReset(email).then(() => toast(t("resetSent")), (e) => ($("#sheet .auth-error").textContent = errText(e.message)));
+    }
+    case "guest":
+      state.settings.guest = true;
+      save();
+      sheetLocked = false;
+      $("#sheet").close();
+      if (!state.settings.consent) openWelcome();
+      return;
+    case "open-signin":
+      authMode = "in";
+      return openSignIn();
+    case "sign-out": return leaveAccount(false);
+    case "wipe-cloud": return leaveAccount(true);
     case "load-demo": {
       if (!isBlank()) return; // never replace real records
       state.people = demoFamily();
       state.activeId = state.people[0].id;
       state.settings.consent = true;
+      state.settings.guest = true;
       state.demo = true;
       save();
       sheetLocked = false;
@@ -1380,11 +1524,19 @@ document.addEventListener("submit", (e) => {
   const form = e.target;
   e.preventDefault();
   if (form.closest("#sheet")) {
-    sheetSubmit?.(new FormData(form));
-    $("#sheet").close();
-    save();
-    render();
-    $("#main").focus({ preventScroll: true });
+    const finish = (result) => {
+      if (result === false) return;
+      $("#sheet").close();
+      save();
+      render();
+      $("#main").focus({ preventScroll: true });
+    };
+    const result = sheetSubmit?.(new FormData(form));
+    if (result instanceof Promise) {
+      const btn = form.querySelector(".sheet-foot .btn:last-child");
+      if (btn) btn.disabled = true;
+      result.then(finish, () => {}).finally(() => btn && (btn.disabled = false));
+    } else finish(result);
   } else if (form.id === "composer") {
     const text = form.msg.value;
     form.msg.value = "";
@@ -1412,14 +1564,17 @@ window.addEventListener("hashchange", () => route());
 
 prune();
 route(false);
-if (!state.settings.consent) openWelcome();
-fetch("/api/info")
-  .then((r) => r.json())
-  .then(({ provider }) => {
-    aiProvider = provider;
-    if (view === "ask") render();
-  })
-  .catch(() => {}); // offline: the notice is optional
+start();
+
+async function start() {
+  const info = await fetch("/api/info").then((r) => r.json()).catch(() => ({})); // offline: no AI and no account check
+  if (info.provider) aiProvider = info.provider;
+  initCloud(info);
+  if (cloudReady() && currentUser()) await syncDown().catch((e) => toast(errText(e.message)));
+  else if (cloudReady() && !state.settings.guest) return openSignIn();
+  if (!state.settings.consent) openWelcome();
+  if (["ask", "settings", "privacy"].includes(view)) render();
+}
 setInterval(checkReminders, 30_000);
 checkReminders();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

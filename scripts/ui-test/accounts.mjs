@@ -1,0 +1,104 @@
+// Account test: against a Kshema server configured with a Supabase project (or a stand-in), checks
+// sign-up, sign-in on a second device, sync both ways, wrong passwords, guest mode and sign-out.
+// Usage: node scripts/ui-test/accounts.mjs http://localhost:3478/  (needs: npx playwright install webkit)
+import { webkit } from "playwright";
+
+const SITE = process.argv[2] || "http://localhost:3478/";
+const email = `test${Date.now()}@example.com`;
+const password = "kshema-test-1";
+const results = [];
+const check = async (name, fn) => {
+  try { await fn(); results.push(`PASS ${name}`); } catch (e) { results.push(`FAIL ${name}: ${e.message.split("\n")[0]}`); }
+};
+const ok = (c, m) => { if (!c) throw new Error(m); };
+
+const browser = await webkit.launch();
+const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+const laptop = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+const errors = [];
+for (const p of [phone, laptop]) p.on("pageerror", (e) => errors.push(e.message));
+const sheet = (p) => p.locator("#sheet");
+const records = (p) => p.evaluate(() => JSON.parse(localStorage.getItem("kshema.v1") || "null"));
+
+await check("first visit opens the sign-in sheet", async () => {
+  await phone.goto(SITE);
+  await sheet(phone).getByRole("heading", { name: "Sign in to Kshema" }).waitFor({ timeout: 5000 });
+});
+await check("create an account, then the welcome", async () => {
+  await phone.getByRole("radio", { name: "Create account" }).click();
+  await phone.fill("#sheet [name=email]", email);
+  await phone.fill("#sheet [name=password]", password);
+  await phone.locator("#sheet .sheet-foot .btn").last().click();
+  await sheet(phone).getByRole("heading", { name: "Welcome to Kshema" }).waitFor({ timeout: 5000 });
+  await phone.fill("#sheet [name=name]", "Amma");
+  await phone.locator("#sheet .sheet-foot .btn").last().click();
+  await phone.waitForTimeout(300);
+  ok(!(await sheet(phone).isVisible()), "welcome still open");
+});
+await check("add a medicine on the phone", async () => {
+  await phone.goto(SITE + "#meds");
+  await phone.locator('.page-head [data-action="open-med"]').click();
+  await phone.fill("#sheet [name=name]", "Metformin");
+  await phone.fill("#sheet [name=p0]", "1");
+  await phone.locator("#sheet .sheet-foot .btn").last().click();
+  await phone.waitForTimeout(2000); // the change goes up after 1.2s
+});
+await check("wrong password is refused and the sheet stays", async () => {
+  await laptop.goto(SITE);
+  await laptop.fill("#sheet [name=email]", email);
+  await laptop.fill("#sheet [name=password]", "wrong-password");
+  await laptop.locator("#sheet .sheet-foot .btn").last().click();
+  await laptop.locator("#sheet .auth-error", { hasText: "don't match" }).waitFor({ timeout: 5000 });
+});
+await check("signing in on the laptop brings the phone's medicine", async () => {
+  await laptop.fill("#sheet [name=password]", password);
+  await laptop.locator("#sheet .sheet-foot .btn").last().click();
+  await laptop.waitForTimeout(800);
+  const r = await records(laptop);
+  ok(r?.people?.[0]?.meds?.some((m) => m.name === "Metformin"), "medicine not on the laptop");
+});
+await check("a reading logged on the laptop reaches the phone", async () => {
+  await laptop.goto(SITE + "#readings");
+  await laptop.locator('.page-head [data-action="open-vital"]').click();
+  await laptop.fill("#sheet [name=sys]", "128");
+  await laptop.fill("#sheet [name=dia]", "84");
+  await laptop.locator("#sheet .sheet-foot .btn").last().click();
+  await laptop.waitForTimeout(2000);
+  await phone.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // coming back to the tab
+  await phone.waitForTimeout(800);
+  const r = await records(phone);
+  ok(r?.people?.[0]?.vitals?.some((v) => v.values.sys === 128), "reading not on the phone");
+});
+await check("creating the same account again is refused", async () => {
+  const p = await (await browser.newContext()).newPage();
+  await p.goto(SITE);
+  await p.getByRole("radio", { name: "Create account" }).click();
+  await p.fill("#sheet [name=email]", email);
+  await p.fill("#sheet [name=password]", password);
+  await p.locator("#sheet .sheet-foot .btn").last().click();
+  await p.locator("#sheet .auth-error", { hasText: "already exists" }).waitFor({ timeout: 5000 });
+});
+await check("guest mode keeps working without an account", async () => {
+  const p = await (await browser.newContext()).newPage();
+  await p.goto(SITE);
+  await p.getByRole("button", { name: "Continue without an account" }).click();
+  await sheet(p).getByRole("heading", { name: "Welcome to Kshema" }).waitFor({ timeout: 5000 });
+  await p.fill("#sheet [name=name]", "Guest");
+  await p.locator("#sheet .sheet-foot .btn").last().click();
+  await p.reload();
+  await p.waitForTimeout(800);
+  ok(!(await sheet(p).isVisible()), "sign-in shown again to a guest");
+});
+await check("sign out clears the phone and returns to sign-in", async () => {
+  await phone.goto(SITE + "#settings");
+  await phone.getByRole("button", { name: "Sign out" }).click();
+  await phone.locator('#confirm button[value="yes"]').click();
+  await sheet(phone).getByRole("heading", { name: "Sign in to Kshema" }).waitFor({ timeout: 5000 });
+  const r = await records(phone);
+  ok(!r?.people?.some((p) => p.meds.length), "records left on the device after sign-out");
+});
+
+console.log(results.join("\n"));
+console.log(`page errors: ${errors.length ? errors.join(" | ") : "none"}`);
+await browser.close();
+process.exit(results.some((r) => r.startsWith("FAIL")) || errors.length ? 1 : 0);

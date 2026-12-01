@@ -119,7 +119,7 @@ export const STRINGS = {
     upcoming: "Upcoming",
     past: "Past",
     addToCalendar: "Add to calendar",
-    askIntro: "Describe a symptom, ask about a medicine, or attach a lab report. I'll explain it simply and suggest the right next step. I'm not a doctor and can't diagnose.",
+    askIntro: "Describe a symptom, ask about a medicine, or attach a lab report. I'll explain it in plain words and suggest the right next step. I'm not a doctor and can't diagnose.",
     try1: "I've had a headache and fever since yesterday",
     try2: "Explain my latest report",
     try3: "Can I take paracetamol with my medicines?",

@@ -21,6 +21,11 @@ const PROVIDER_NAME = { claude: MODEL, gemini: `${GEMINI_MODEL} (Google)`, local
 // Server-side refusal fallback: if a safety classifier declines (health topics can trip
 // one by mistake), the API re-runs the request on Anthropic's recommended fallback model.
 const FALLBACK = { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
+// Accounts are on only when a Supabase project is configured. The anon key is meant to be public:
+// row-level security in the database, not this key, keeps each account's records private.
+const SUPABASE = process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY
+  ? { url: process.env.SUPABASE_URL.replace(/\/$/, ""), anonKey: process.env.SUPABASE_ANON_KEY }
+  : null;
 const MAX_BODY = 15 * 1024 * 1024; // reports arrive as base64
 const REPORT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 const MIME = {
@@ -219,7 +224,7 @@ async function serveStatic(req, res) {
 const SECURITY_HEADERS = {
   "content-security-policy":
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
-    "img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
+    `img-src 'self' data: blob:; connect-src 'self'${SUPABASE ? ` ${new URL(SUPABASE.url).origin}` : ""}; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
 };
@@ -242,7 +247,7 @@ export function allowRequest(ip, now = Date.now()) {
 // One handler for both the local server and the Vercel functions in api/.
 export async function handle(req, res) {
   try {
-    if (req.method === "GET" && req.url === "/api/info") return sendJson(res, 200, { provider: PROVIDER });
+    if (req.method === "GET" && req.url === "/api/info") return sendJson(res, 200, { provider: PROVIDER, supabase: SUPABASE });
     if (req.method === "POST" && req.url.startsWith("/api/")) {
       // Behind a host's proxy (Vercel, Render) the visitor's address is the first x-forwarded-for entry.
       const ip = req.headers["x-forwarded-for"]?.split(",")[0].trim() || req.socket.remoteAddress;

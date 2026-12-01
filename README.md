@@ -62,6 +62,17 @@ Limits: uploads must be under about 4 MB, which is Vercel's request limit (photo
 
 `render.yaml` is kept as an alternative for Render, which runs `server.js` as is but may ask for card verification.
 
+## Accounts (optional, Supabase)
+
+With a Supabase project, Kshema opens on a sign-in page: people can create an account (email and password), and their records sync between devices. Without one, it works as before, with records only in the browser. Guests can still use it without an account.
+
+1. Create a free project at [supabase.com](https://supabase.com) (sign in with GitHub, region Mumbai).
+2. In **SQL Editor**, run `supabase/schema.sql`. It creates one `records` row per account, and row-level security lets each account read and change only its own row.
+3. In **Authentication > Sign In / Providers > Email**, turn off **Confirm email** for demos (the free plan sends only a few emails per hour).
+4. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` (Project Settings > API) to Vercel's environment variables and to `.env`. The anon key is public by design; row-level security protects the data.
+
+`public/cloud.js` talks to Supabase with plain `fetch` (no library). This device keeps a copy, so the app still opens offline. Changes sync 1.2 seconds after each save, and the tab picks up changes from other devices when you come back to it. `syncPlan()` in `logic.js` makes sure signing in never silently overwrites another person's records on a shared device. `node scripts/ui-test/accounts.mjs <site>` tests sign-up, sign-in on a second device, sync both ways, wrong passwords, guest mode and sign-out.
+
 ## Clinical safety design
 
 The AI is never the only thing standing between a patient and a dangerous mistake. Safety comes in layers, from the most predictable to the least:

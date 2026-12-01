@@ -1,0 +1,129 @@
+// Accounts and sync through Supabase: email + password sign-in (Supabase Auth) and one row per account
+// in the `records` table, which row-level security limits to its owner. Used only when the server
+// reports a project (SUPABASE_URL and SUPABASE_ANON_KEY; the anon key is public by design).
+const SESSION = "kshema.session";
+let cfg = null;
+let session = null;
+
+export function initCloud(info) {
+  cfg = info?.supabase?.url && info.supabase.anonKey ? info.supabase : null;
+  try {
+    session = JSON.parse(localStorage.getItem(SESSION));
+  } catch {
+    session = null;
+  }
+  return !!cfg;
+}
+
+export const cloudReady = () => !!cfg;
+export const currentUser = () => session?.user ?? null;
+
+// Supabase's error replies, turned into codes the page translates.
+function authError(j) {
+  const code = j.error_code || j.code || "";
+  const msg = `${j.msg || j.message || j.error_description || ""}`;
+  if (code === "invalid_credentials" || /invalid login/i.test(msg)) return "wrong_login";
+  if (code === "user_already_exists" || /already registered/i.test(msg)) return "account_exists";
+  if (code === "weak_password" || /password/i.test(msg)) return "weak_password";
+  if (/rate limit/i.test(msg) || code.includes("rate_limit")) return "busy";
+  if (code === "validation_failed" || /email/i.test(msg)) return "bad_email";
+  return "auth_failed";
+}
+
+async function call(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error("offline");
+  }
+}
+
+async function auth(path, body) {
+  const r = await call(`${cfg.url}/auth/v1/${path}`, {
+    method: "POST",
+    headers: { apikey: cfg.anonKey, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(authError(j));
+  return j;
+}
+
+function keep(j) {
+  session = {
+    access: j.access_token,
+    refresh: j.refresh_token,
+    expires: Date.now() + (Number(j.expires_in) - 60) * 1000,
+    user: { id: j.user.id, email: j.user.email },
+  };
+  localStorage.setItem(SESSION, JSON.stringify(session));
+}
+
+function forget() {
+  session = null;
+  localStorage.removeItem(SESSION);
+}
+
+export async function signUp(email, password) {
+  const j = await auth("signup", { email, password });
+  if (!j.access_token) throw new Error("confirm_email"); // the project still asks new accounts to confirm by email
+  keep(j);
+}
+
+export async function signIn(email, password) {
+  keep(await auth("token?grant_type=password", { email, password }));
+}
+
+export const sendReset = (email) => auth("recover", { email });
+
+export async function signOut() {
+  if (session && cfg) {
+    await call(`${cfg.url}/auth/v1/logout`, { method: "POST", headers: { apikey: cfg.anonKey, authorization: `Bearer ${session.access}` } }).catch(() => {});
+  }
+  forget();
+}
+
+// A valid access token, refreshed when it has expired; a refused refresh signs the device out.
+async function token(force = false) {
+  if (!session) throw new Error("signed_out");
+  if (force || Date.now() > session.expires) {
+    try {
+      keep(await auth("token?grant_type=refresh_token", { refresh_token: session.refresh }));
+    } catch (e) {
+      if (e.message === "offline") throw e;
+      forget();
+      throw new Error("signed_out");
+    }
+  }
+  return session.access;
+}
+
+async function rest(method, query = "", body, retried = false) {
+  const r = await call(`${cfg.url}/rest/v1/records${query}`, {
+    method,
+    headers: {
+      apikey: cfg.anonKey,
+      authorization: `Bearer ${await token(retried)}`,
+      "content-type": "application/json",
+      prefer: "resolution=merge-duplicates,return=minimal",
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (r.status === 401 && !retried) return rest(method, query, body, true);
+  if (!r.ok) throw new Error("sync_failed");
+  return r;
+}
+
+// This account's saved records, or null when it has none yet.
+export async function pull() {
+  const rows = await (await rest("GET", `?select=data,updated_at&user_id=eq.${session.user.id}`)).json();
+  return rows[0] ?? null;
+}
+
+export async function push(data) {
+  const updated_at = new Date().toISOString();
+  await rest("POST", "?on_conflict=user_id", { user_id: session.user.id, data, updated_at });
+  return updated_at;
+}
+
+export const wipe = () => rest("DELETE", `?user_id=eq.${session.user.id}`);

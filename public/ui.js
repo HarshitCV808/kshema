@@ -168,6 +168,8 @@ export async function shrinkImage(file) {
 const ERRORS = {
   missing_key: "errNoKey", busy: "errBusy", offline: "errOffline", refused: "errRefused", too_large: "fileTooBig",
   bad_file: "fileType", no_local_ai: "errNoLocalAi", no_model: "errNoModel", scanned_pdf: "errScannedPdf",
+  wrong_login: "authWrong", account_exists: "authExists", weak_password: "authWeak", bad_email: "authEmail",
+  auth_failed: "authFailed", confirm_email: "authConfirm", signed_out: "authSignedOut", sync_failed: "syncFailed",
 };
 export const errText = (code) => t(ERRORS[code] ?? (/fetch|network/i.test(code) ? "errOffline" : "errFailed"));
 
