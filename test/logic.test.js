@@ -204,3 +204,13 @@ test("signing in never silently overwrites someone else's records", () => {
   eq(syncPlan({ localBlank: false, localOwner: "u2", remoteExists: true }, "u1"), "ask"); // another account's records
   function eq(a, b) { assert.equal(a, b); }
 });
+
+test("a pasted Supabase setting with extra words still works, and a wrong one turns accounts off", async () => {
+  const { supabaseConfig } = await import("../server.js");
+  const key = "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.abc_DEF-123";
+  assert.deepEqual(supabaseConfig({ SUPABASE_URL: "Your project URL is `https://etbvkm.supabase.co`.", SUPABASE_ANON_KEY: ` ${key} ` }),
+    { url: "https://etbvkm.supabase.co", anonKey: key });
+  assert.equal(supabaseConfig({ SUPABASE_URL: "https://etbvkm.supabase.co", SUPABASE_ANON_KEY: "sb_publishable_AbC-1" }).anonKey, "sb_publishable_AbC-1");
+  assert.equal(supabaseConfig({ SUPABASE_URL: "not a url", SUPABASE_ANON_KEY: key }), null);
+  assert.equal(supabaseConfig({}), null);
+});

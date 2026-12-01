@@ -23,9 +23,17 @@ const PROVIDER_NAME = { claude: MODEL, gemini: `${GEMINI_MODEL} (Google)`, local
 const FALLBACK = { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
 // Accounts are on only when a Supabase project is configured. The anon key is meant to be public:
 // row-level security in the database, not this key, keeps each account's records private.
-const SUPABASE = process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY
-  ? { url: process.env.SUPABASE_URL.replace(/\/$/, ""), anonKey: process.env.SUPABASE_ANON_KEY }
-  : null;
+// Settings are often pasted with extra words around them, so the address and key are picked out of the
+// value; anything unusable turns accounts off with a log line instead of crashing the whole site.
+export function supabaseConfig(env) {
+  if (!env.SUPABASE_URL && !env.SUPABASE_ANON_KEY) return null;
+  const url = env.SUPABASE_URL?.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i)?.[0];
+  const anonKey = env.SUPABASE_ANON_KEY?.match(/eyJ[\w-]+\.[\w-]+\.[\w-]+|sb_publishable_[\w-]+/)?.[0];
+  if (url && anonKey) return { url, anonKey };
+  console.error(`Accounts are off: ${url ? "" : "SUPABASE_URL should be like https://abc.supabase.co. "}${anonKey ? "" : "SUPABASE_ANON_KEY should be the anon or publishable key."}`);
+  return null;
+}
+const SUPABASE = supabaseConfig(process.env);
 const MAX_BODY = 15 * 1024 * 1024; // reports arrive as base64
 const REPORT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 const MIME = {
