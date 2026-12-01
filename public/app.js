@@ -64,6 +64,7 @@ const justTicked = new Set(); // doses whose bubble should pop on the next rende
 
 const person = () => state.people.find((p) => p.id === state.activeId) ?? state.people[0];
 const nameOf = (p) => p.name || t(`rel_${p.relation}`);
+const ageText = (n) => t(Number(n) === 1 ? "ageN1" : "ageN", { n });
 // "For you" rather than "For Me" when the notebook is the user's own and has no name.
 const isYou = (p) => p.relation === "self" && !p.name;
 // Nothing entered yet for anyone: only then may the demo family be loaded (it replaces the people list).
@@ -231,7 +232,12 @@ const levelBadge = (v) => {
 };
 
 // A person's avatar: their colour and the first letter of their name (first grapheme, so Kannada and Hindi names work).
-const initial = (name) => [...new Intl.Segmenter().segment(name.trim())][0]?.segment.toUpperCase() ?? "";
+const initial = (name) => {
+  const g = [...new Intl.Segmenter().segment(name.trim())].map((x) => x.segment);
+  let out = g[0] ?? "";
+  for (let i = 1; i < g.length && /[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D]$/.test(out); i++) out += g[i]; // ends in a virama: join the next letter
+  return out.toUpperCase();
+};
 const cover = (p, size = "") =>
   `<span class="cover ${size}" style="--cover:${esc(p.color || "#E9A45B")}" aria-hidden="true">${esc(initial(nameOf(p)))}</span>`;
 
@@ -292,7 +298,7 @@ function viewToday() {
       return `<li><button type="button" class="blister${at ? " is-taken" : ""}${justTicked.has(k) ? " fresh" : ""}" data-action="toggle-dose" data-id="${m.id}" data-slot="${slot}"
         aria-pressed="${!!at}" aria-label="${esc(`${m.name}, ${doseLine(m, s)}, ${t(slot)}. ${at ? `${t("takenAt")} ${when}` : t("markTaken2")}`)}">
         <span class="well" style="--pill:${esc(m.color)}" aria-hidden="true"><span class="capsule"></span>${icon("check", 24)}</span>
-        <span class="b-name">${esc(m.name)}</span>
+        <span class="b-name" title="${esc(`${m.name} ${m.strength}`.trim())}">${esc(m.name)}</span>
         <span class="b-meta">${esc(at ? when : doseLine(m, s))}</span>
       </button></li>`;
     }).join("");
@@ -416,20 +422,22 @@ function viewMeds() {
 
 // ---------- Readings and trend charts ----------
 
-const BANDS = { bp: [90, 130], sugar: [70, 140], pulse: [50, 100], spo2: [95, 100], temp: [97, 100.4] };
+// Usual healthy ranges drawn behind each chart; BP has one per line (upper 90-130, lower 60-80).
+const BANDS = { bp: [[90, 130], [60, 80]], sugar: [[70, 140]], pulse: [[50, 100]], spo2: [[95, 100]], temp: [[97, 100.4]] };
 
 // One SVG line chart per reading type; BP draws upper and lower as two series.
 function chart(tr, type) {
   const pts = tr.list;
   if (pts.length < 2) return `<p class="quiet small">${esc(t("needTwo"))}</p>`;
-  const W = 640, H = 220, L = 44, R = 16, T = 14, B = 30;
+  // A narrower drawing on phones so the axis labels stay readable once the SVG scales to fit.
+  const W = innerWidth < 600 ? 360 : 520, H = 220, L = 44, R = 16, T = 14, B = 30;
   const series = type === "bp"
     ? [["sys", "s-1", t("systolicShort")], ["dia", "s-2", t("diastolicShort")]]
     : [["value", "s-1", t(type)]];
   const ys = pts.flatMap((v) => series.map(([f]) => Number(v.values[f])));
-  const band = BANDS[type];
-  let lo = Math.min(...ys, ...(band ? [band[0]] : []));
-  let hi = Math.max(...ys, ...(band ? [band[1]] : []));
+  const bands = BANDS[type] || [];
+  let lo = Math.min(...ys, ...bands.map((b) => b[0]));
+  let hi = Math.max(...ys, ...bands.map((b) => b[1]));
   const pad = (hi - lo || 10) * 0.12;
   lo -= pad;
   hi += pad;
@@ -445,11 +453,11 @@ function chart(tr, type) {
   }).join("");
   const legend = [
     ...(series.length > 1 ? series.map(([, cls, name]) => `<span><i class="${cls}"></i>${esc(name)}</span>`) : []),
-    ...(band ? [`<span><i class="band-key"></i>${esc(t("normalBand"))}</span>`] : []),
+    ...(bands.length ? [`<span><i class="band-key"></i>${esc(t("normalBand"))}</span>`] : []),
   ].join("");
   return `<figure class="chart">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("chartLabel", { type: t(type), n: pts.length, days: range }))}">
-      ${band ? `<rect class="band" x="${L}" y="${y(band[1]).toFixed(1)}" width="${W - L - R}" height="${(y(band[0]) - y(band[1])).toFixed(1)}"/>` : ""}
+      ${bands.map((b) => `<rect class="band" x="${L}" y="${y(b[1]).toFixed(1)}" width="${W - L - R}" height="${(y(b[0]) - y(b[1])).toFixed(1)}"/>`).join("")}
       ${ticks.map((n) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(n).toFixed(1)}" y2="${y(n).toFixed(1)}"/><text class="tick" x="${L - 8}" y="${(y(n) + 4).toFixed(1)}" text-anchor="end">${n}</text>`).join("")}
       <text class="tick" x="${L}" y="${H - 8}">${esc(fmtDate(todayKey(new Date(pts[0].at))))}</text>
       <text class="tick" x="${W - R}" y="${H - 8}" text-anchor="end">${esc(fmtDate(todayKey(new Date(pts.at(-1).at))))}</text>
@@ -842,7 +850,7 @@ function viewFamily() {
     <p class="quiet">${esc(t("familyHint"))}</p>
     <ul class="family">${state.people.map((p) => `<li class="card person${p.id === state.activeId ? " active" : ""}" style="--cover:${esc(p.color || "#E9A45B")}">
       ${cover(p, "lg")}
-      <div class="person-body"><h3>${esc(nameOf(p))}</h3><p class="quiet small">${esc([t(`rel_${p.relation}`), p.profile.age && t("ageN", { n: p.profile.age }), p.profile.blood].filter(Boolean).join(", "))}</p>
+      <div class="person-body"><h3>${esc(nameOf(p))}</h3><p class="quiet small">${esc([t(`rel_${p.relation}`), p.profile.age && ageText(p.profile.age), p.profile.blood].filter(Boolean).join(", "))}</p>
         <p class="quiet small">${esc(t("countLine", { meds: p.meds.length, readings: p.vitals.length }))}</p></div>
       <div class="person-actions">
         ${p.id === state.activeId ? `<span class="badge lvl-ok">${esc(t("openNow"))}</span>` : `<button class="btn quiet small" data-action="switch" data-id="${p.id}">${esc(t("open"))}</button>`}
@@ -875,7 +883,7 @@ function viewId() {
       <button class="btn quiet" data-action="print">${icon("printer")}${esc(t("print"))}</button>`)}
     <article class="id-card printable" aria-labelledby="id-name">
       <header>${cover(p, "lg")}<div><p class="quiet small">${esc(t("medicalId"))}</p><h2 id="id-name">${esc(nameOf(p))}</h2>
-        <p>${esc([pr.age && t("ageN", { n: pr.age }), pr.sex && t(pr.sex)].filter(Boolean).join(", "))}</p></div>
+        <p>${esc([pr.age && ageText(pr.age), pr.sex && t(pr.sex)].filter(Boolean).join(", "))}</p></div>
         ${pr.blood ? `<p class="blood" aria-label="${esc(`${t("bloodGroup")} ${pr.blood}`)}">${esc(pr.blood)}</p>` : ""}</header>
       <dl>
         ${row(t("allergies"), esc(pr.allergies || t("noneKnown")), pr.allergies ? "alert" : "")}
@@ -909,7 +917,7 @@ function viewSummary() {
   return `${backLink()}${pageHead(t("nav_summary"), `<button class="btn" data-action="print">${icon("printer")}${esc(t("printSave"))}</button>`)}
   <article class="summary printable">
     <header><div><h2>${esc(t("summaryFor", { name: nameOf(p) }))}</h2>
-      <p>${esc([pr.age && t("ageN", { n: pr.age }), pr.sex && t(pr.sex), pr.blood && `${t("bloodGroup")} ${pr.blood}`].filter(Boolean).join(", "))}</p></div>
+      <p>${esc([pr.age && ageText(pr.age), pr.sex && t(pr.sex), pr.blood && `${t("bloodGroup")} ${pr.blood}`].filter(Boolean).join(", "))}</p></div>
       <p class="quiet small">${esc(t("madeOn", { date: new Date().toLocaleDateString(loc(), { day: "numeric", month: "long", year: "numeric" }) }))}</p></header>
     <p><strong>${esc(t("allergies"))}:</strong> ${esc(pr.allergies || t("noneKnown"))}. <strong>${esc(t("conditions"))}:</strong> ${esc(pr.conditions || t("noneKnown"))}.</p>
     <h3>${esc(t("navMeds"))}</h3>
@@ -982,6 +990,11 @@ function applySettings() {
   document.documentElement.lang = s.lang;
   if (s.theme === "light" || s.theme === "dark") document.documentElement.dataset.theme = s.theme;
   else delete document.documentElement.dataset.theme;
+  // The phone's status bar follows the band; a theme picked by hand overrides the system one.
+  const band = { light: "#26357a", dark: "#232a66" };
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) {
+    m.content = band[s.theme === "light" || s.theme === "dark" ? s.theme : m.media.includes("dark") ? "dark" : "light"];
+  }
   document.documentElement.dataset.text = s.textSize;
 }
 
@@ -989,7 +1002,7 @@ function render() {
   applySettings();
   const p = person();
   $(".skip").textContent = t("skip");
-  $("#who").innerHTML = `${cover(p)}<span class="who-name">${esc(nameOf(p))}</span>${icon("chevron", 16)}`;
+  $("#who").innerHTML = `${cover(p)}<span class="who-name" title="${esc(nameOf(p))}">${esc(nameOf(p))}</span>${icon("chevron", 16)}`;
   $("#who").setAttribute("aria-label", t("switchPerson", { name: nameOf(p) }));
   $("#search-btn").setAttribute("aria-label", t("search"));
   $("#search-btn").innerHTML = icon("search");
@@ -1209,7 +1222,7 @@ function openWho() {
 }
 
 function openSearch() {
-  openSheet(t("search"), `${field(t("searchHint"), `<input type="search" id="search-q" autocomplete="off">`)}<div id="search-results" aria-live="polite"></div>`, null);
+  openSheet(t("search"), `${field(t("searchHint"), `<input type="search" id="search-q" autocomplete="off" enterkeyhint="search">`)}<div id="search-results" aria-live="polite"></div>`, null);
 }
 
 function runSearch(q) {
@@ -1258,7 +1271,7 @@ function openEmergency(mental = true, message = "") {
   d.innerHTML = `<h2 id="em-title">${esc(t("emergencyTitle"))}</h2><p>${esc(message || t("emergencyBody"))}</p>
     ${callLinks(mental)}
     <div class="em-id"><p class="quiet small">${esc(t("forParamedics", { name: nameOf(p) }))}</p>
-      <p>${esc([pr.age && t("ageN", { n: pr.age }), pr.blood && `${t("bloodGroup")} ${pr.blood}`, `${t("allergies")}: ${pr.allergies || t("noneKnown")}`].filter(Boolean).join(", "))}</p>
+      <p>${esc([pr.age && ageText(pr.age), pr.blood && `${t("bloodGroup")} ${pr.blood}`, `${t("allergies")}: ${pr.allergies || t("noneKnown")}`].filter(Boolean).join(", "))}</p>
       ${pr.emergencyPhone ? `<a class="call" href="tel:${esc(pr.emergencyPhone.replace(/[^\d+]/g, ""))}">${icon("phone")}${esc(`${pr.emergencyName || t("emergencyContact")} ${pr.emergencyPhone}`)}</a>` : ""}</div>
     <button type="button" class="btn quiet" data-action="close-emergency">${esc(t("close"))}</button>`;
   if (!d.open) d.showModal();

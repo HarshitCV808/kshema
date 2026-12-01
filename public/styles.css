@@ -47,7 +47,8 @@
   --foil-1: light-dark(#ede6d8, #3c3b39);
   --foil-2: light-dark(#cdc3b0, #5d5b57);
   --foil-3: light-dark(#f4efe4, #4a4845);
-  --foil-4: light-dark(#c2b7a2, #686560);
+  --foil-4: light-dark(#c2b7a2, #5a5752);
+  --green-on-foil: light-dark(#0d4a2b, #a8f0c8); /* taken times and checks on the foil: 5:1 or more on every part of it */
   --foil-ink: light-dark(#463e2f, #ece8e0);
   --bubble-hi: light-dark(#ffffff, #c4c1ba);
   --bubble-mid: light-dark(#ebe4d5, #7a7770);
@@ -70,7 +71,8 @@
 :lang(kn) { --head: "Bricolage Grotesque", "Baloo Tamma 2", system-ui, sans-serif; --body: "Hind Mysuru", "Hind", system-ui, sans-serif; }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-padding-top: 84px; overflow-x: clip; }
+/* scroll-padding keeps keyboard focus clear of the sticky header and the fixed dock (WCAG 2.4.11). */
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--dock-h) + var(--dock-gap) + 16px); overflow-x: clip; }
 body {
   margin: 0; min-height: 100dvh; background: var(--paper); color: var(--ink);
   font: 400 1rem/1.55 var(--body); -webkit-tap-highlight-color: transparent;
@@ -236,7 +238,7 @@ details[open] > summary::after { transform: rotate(-135deg); }
   display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px; margin-bottom: 12px;
   background: var(--haldi-soft); color: var(--haldi-ink); border-radius: var(--r); text-decoration: none;
 }
-.note p, .note span { flex: 1; }
+.note p, .note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .note strong { font-family: var(--head); }
 .note.danger { background: var(--red-soft); color: var(--red-ink); }
 .note .btn { flex: none; }
@@ -340,8 +342,8 @@ dialog:not([open])::backdrop { opacity: 0; }
 .next-line.late { color: #ffcf8a; }
 .day-head .sub { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; color: var(--on-band-2); }
 .roll { display: inline-block; color: var(--haldi); font-variant-numeric: tabular-nums; }
-.today-grid { display: grid; gap: 22px; }
-.today-side { display: grid; gap: 18px; align-content: start; }
+.today-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; } /* minmax(0) so a long word in either column can't widen the page */
+.today-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
 .side-h { margin-bottom: 10px; font-size: 1.1rem; }
 @media (min-width: 1000px) { .today-grid { grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); align-items: start; } }
 
@@ -378,11 +380,13 @@ dialog:not([open])::backdrop { opacity: 0; }
   box-shadow: inset 0 4px 8px rgb(0 0 0 / 0.3);
 }
 .blister.is-taken .capsule { opacity: 0; }
-.blister.is-taken .well .i { opacity: 1; color: light-dark(#f7f0e3, #74d6a1); }
-.b-name { font: 700 0.86rem/1.2 var(--head); color: var(--ink); overflow-wrap: break-word; hyphens: auto; max-width: 100%; }
-.b-meta { font-size: 0.78rem; line-height: 1.25; }
+.blister.is-taken .well .i { opacity: 1; color: var(--green-on-foil); }
+/* Long combination names: break if a word is wider than the bubble, and stop at three lines (full name in the title and label). */
+.b-name { font: 700 0.86rem/1.2 var(--head); color: var(--ink); overflow-wrap: anywhere; hyphens: auto; max-width: 100%;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.b-meta { font-size: 0.78rem; line-height: 1.25; overflow-wrap: anywhere; max-width: 100%; }
 .blister.is-taken .b-name { color: var(--foil-ink); }
-.blister.is-taken .b-meta { color: var(--green); font-weight: 600; }
+.blister.is-taken .b-meta { color: var(--green-on-foil); font-weight: 600; }
 
 /* The pop: the bubble presses in, the tablet drops out, the check settles. */
 .blister.fresh .well { animation: press 0.3s var(--ease-out); will-change: transform; }
@@ -410,7 +414,7 @@ dialog:not([open])::backdrop { opacity: 0; }
 
 .vital-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .vital-tile {
-  display: grid; gap: 2px; padding: 14px; border-radius: var(--r); background: var(--tile); color: var(--ink); text-decoration: none;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 14px; border-radius: var(--r); background: var(--tile); color: var(--ink); text-decoration: none;
   box-shadow: var(--lift); transition: transform 0.15s var(--ease-out);
 }
 .vital-tile.lvl-ok { background: var(--green-soft); }
@@ -422,13 +426,14 @@ dialog:not([open])::backdrop { opacity: 0; }
 .reading.lvl-high, .reading.lvl-urgent { background: color-mix(in oklch, var(--red-soft) 55%, var(--tile)); }
 .reading.lvl-low { background: color-mix(in oklch, var(--sky-soft) 55%, var(--tile)); }
 .vt-type { font-size: 0.88rem; color: var(--ink-2); }
-.vital-tile strong { font: 800 1.75rem/1.1 var(--head); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.vital-tile strong small { margin-left: 4px; font: 600 0.8rem var(--body); letter-spacing: 0; color: var(--ink-2); }
+/* flex-wrap lets the unit drop under the number when a large-text tile is narrow */
+.vital-tile strong { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; font: 800 1.75rem/1.1 var(--head); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.vital-tile strong small { font: 600 0.8rem var(--body); letter-spacing: 0; color: var(--ink-2); }
 .vt-when { font-size: 0.8rem; color: var(--ink-2); }
 
-.quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .quick-btn {
-  display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 92px; padding: 12px 8px; text-align: center;
+  display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 92px; padding: 12px 8px; text-align: center; overflow-wrap: anywhere;
   border: 0; border-radius: var(--r); background: var(--indigo-soft); color: var(--ink); text-decoration: none; font: 600 0.92rem/1.2 var(--head);
   transition: transform 0.15s var(--ease-out), background-color 0.15s;
 }
@@ -471,16 +476,17 @@ dialog:not([open])::backdrop { opacity: 0; }
 .chart svg { display: block; width: 100%; height: auto; border-radius: var(--r-sm); background: var(--paper); }
 .chart .band { fill: var(--green-soft); opacity: 0.95; }
 .chart .grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
-.chart .tick { fill: var(--ink-2); font: 12px var(--body); }
+.chart .tick { fill: var(--ink-2); font: 13px var(--body); }
 .chart .line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .chart .line.s-1, .chart circle.s-1 { stroke: var(--series-1); }
 .chart .line.s-2, .chart circle.s-2 { stroke: var(--series-2); }
+.chart .line.s-2 { stroke-dasharray: 7 5; } /* dashed, so the two BP lines differ without colour */
 .chart circle { fill: var(--tile); stroke-width: 2.5; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 0.88rem; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 14px; height: 4px; border-radius: 2px; }
 .legend i.s-1 { background: var(--series-1); }
-.legend i.s-2 { background: var(--series-2); }
+.legend i.s-2 { background: repeating-linear-gradient(90deg, var(--series-2) 0 5px, transparent 5px 8px); }
 .legend i.band-key { height: 12px; background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 30%, transparent); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 8px; margin: 4px 0 0; }
 .stats div { padding: 8px 10px; border-radius: 10px; background: var(--tile-2); }
@@ -590,7 +596,9 @@ span.flag { white-space: nowrap; padding: 0 6px; border-radius: 6px; background:
 .id-card { max-width: 560px; padding: 0; overflow: hidden; border-radius: var(--r); background: var(--tile); box-shadow: var(--lift); margin-bottom: 12px; }
 .id-card header { display: flex; align-items: center; gap: 14px; padding: 18px; background: var(--indigo); color: var(--on-indigo); }
 .id-card header .quiet { color: color-mix(in srgb, var(--on-indigo) 80%, transparent); }
-.id-card header > div { flex: 1; }
+.id-card header { flex-wrap: wrap; }
+.id-card header > div { flex: 1 1 150px; min-width: 0; overflow-wrap: break-word; } /* under 150px for the name, the blood group moves to its own line */
+.id-card .blood { flex-shrink: 0; }
 .id-card h2 { font-size: 1.6rem; font-weight: 800; }
 .blood { font: 800 1.8rem var(--head); color: var(--red-ink); padding: 4px 12px; border-radius: 12px; background: var(--tile); }
 .id-card dl { margin: 0; padding: 6px 18px 14px; }
@@ -712,3 +720,41 @@ dialog.full .sheet-body { width: min(100%, 480px); margin: -22px auto 0; padding
 dialog.full .sheet-foot { justify-content: center; background: var(--paper); }
 dialog.full .sheet-foot .btn { width: min(100%, 436px); }
 @media (min-width: 640px) { dialog.full[open] { transition-duration: 250ms; } }
+
+/* Small phones: equal dock tabs (each a full tap target) and buttons that may wrap long words. */
+@media (max-width: 400px) {
+  .tabs a { flex: 1 1 0; min-width: 0; padding: 4px 2px; font-size: 0.66rem; }
+  .btn { white-space: normal; text-align: center; max-width: 100%; }
+  .head-actions { max-width: 100%; }
+}
+
+/* Narrow phones: the person chip keeps more of the name (the chevron and some Emergency padding give way). */
+@media (max-width: 400px) {
+  .who { padding-right: 10px; }
+  .who > .i { display: none; }
+  .sos { padding: 0 10px; gap: 4px; }
+  .id-card h2 { font-size: 1.35rem; }
+}
+
+/* Phone feel: taps fire at once, holding a control doesn't select its label, sheets don't scroll the page behind them. */
+button, a, label.btn, .chip, [role="radio"] { touch-action: manipulation; }
+button, .btn, .tabs a, .chip, .blister, .quick-btn, .menu a, .who-row, .call {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.sheet-body, .chat-log, .table-wrap { overscroll-behavior: contain; }
+/* Landscape phones: keep content clear of the notch on the sides too (desktop keeps its own margins). */
+@media (max-width: 899px) {
+  .top { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+}
+
+/* Touch screens: segmented choices and small buttons get the full 44px target. */
+@media (pointer: coarse) {
+  .seg button, .btn.small { min-height: 44px; }
+}
+
+/* Landscape phones: only 390px of height, so the header scrolls away instead of staying pinned. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .top { position: static; }
+  html { scroll-padding-top: 16px; }
+}

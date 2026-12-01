@@ -1,9 +1,13 @@
 // Offline support: the app shell is cached, so medicines and readings work without internet.
 // Health data already lives in the browser; only the AI (/api/*) needs a connection.
-const CACHE = "kshema-v8";
+const CACHE = "kshema-v9";
 const SHELL = [
   "./", "index.html", "styles.css", "fonts.css", "app.js", "ui.js", "logic.js", "i18n.js", "strings-extra.js", "cloud.js",
   "icon.svg", "manifest.webmanifest",
+  // the fonts every screen needs, so headings and Kannada/Hindi text look right offline
+  "fonts/bricolage-grotesque-latin.woff2", "fonts/Hind-400-latin.woff2", "fonts/Hind-600-latin.woff2",
+  "fonts/HindMysuru-400-kannada.woff2", "fonts/HindMysuru-600-kannada.woff2", "fonts/BalooTamma2-700-kannada.woff2",
+  "fonts/Hind-400-devanagari.woff2", "fonts/Hind-600-devanagari.woff2", "fonts/Baloo2-700-devanagari.woff2",
 ];
 
 self.addEventListener("install", (e) => {
