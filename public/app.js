@@ -803,7 +803,7 @@ function toggleMic() {
 // have no Kannada voice and many no Hindi one; then Gemini speaks it through /api/speak.
 let reading = null; // { i, loading, stop }
 const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
-const plainText = (s) => s.replace(/\*\*/g, "").replace(/^[-*•]\s+/gm, "").replace(/^#+\s*/gm, "");
+const plainText = (s) => s.replace(/^[-*•]\s+/gm, "").replace(/\*+/g, "").replace(/^#+\s*/gm, "");
 
 function readBtn(i) {
   const on = reading?.i === i;

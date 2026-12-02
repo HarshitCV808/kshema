@@ -121,7 +121,8 @@ export function confirmDialog(message, { okLabel = t("delete"), danger = true } 
 
 // Limited, safe markdown for AI replies: paragraphs, lists, bold.
 export function md(src) {
-  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?![*\w])/g, "$1<em>$2</em>"); // the model sometimes writes *italic*
   const out = [];
   let list = null;
   for (const raw of src.split("\n")) {
