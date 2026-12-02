@@ -47,6 +47,13 @@
   await test("emergency opens and closes", async () => { await click(".sos"); ok($("#emergency").open, "not open"); await click('[data-action="close-emergency"]'); eq($("#emergency").open, false, "still open"); });
   await test("ticking a danger sign opens the emergency screen at once", async () => { await go("#check"); const c = $('[name="danger"]'); c.click(); await w(200); ok($("#emergency").open, "emergency did not open on tick"); $("#emergency").close(); c.click(); });
   await test("symptom check without danger goes to Ask", async () => { await go("#check"); const c = $('[name="symptom"]'); c.click(); $("#check-form").requestSubmit(); await w(400); eq(location.hash, "#ask", "page"); });
+  await test("a finished reply keeps its Read aloud button", async () => {
+    await go("#ask"); await w(1500); // the symptom check's own question may still be answering
+    const real = window.fetch; // a fast stand-in reply: the last repaint used to wipe the button on phones
+    window.fetch = async (u, o) => String(u).includes("/api/chat") ? new Response("data: {\"type\":\"text\",\"text\":\"Rest and drink water.\"}\n\ndata: {\"type\":\"done\"}\n\n", { status: 200 }) : real(u, o);
+    try { $("#msg").value = "headache"; $("#msg").form.requestSubmit(); await w(400); } finally { window.fetch = real; }
+    ok($("#chat-log .msg.bot:last-child .read-btn"), "no Read aloud button on the reply");
+  });
   await test("clear chat", async () => { await w(1500); const b = $('[data-action="clear-chat"]'); if (!b || b.disabled) return; await click(b); await confirm("yes"); eq(P().chat.length, 0, "chat"); });
   await test("Medical ID copy", async () => { await go("#id"); await click('[data-action="copy-id"]'); });
   await test("theme dark and back", async () => { await go("#settings"); await click('[data-action="theme"][data-v="dark"]'); eq(document.documentElement.dataset.theme, "dark", "theme"); await click('[data-action="theme"][data-v="system"]'); });

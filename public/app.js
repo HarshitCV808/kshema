@@ -672,6 +672,7 @@ function paintReply(m) {
   painting = true;
   requestAnimationFrame(() => {
     painting = false;
+    if (!m.pending) return; // the reply already finished and was drawn with its Read aloud button
     const el = $("#chat-log .msg.bot:last-child .bubble");
     if (el) el.innerHTML = md(m.content);
     $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
