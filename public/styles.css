@@ -513,8 +513,6 @@ dialog:not([open])::backdrop { opacity: 0; }
 .check-cta > .i:first-child { color: var(--indigo-ink); }
 .ask-intro { display: grid; gap: 14px; padding: 18px; border-radius: var(--r); background: var(--indigo-soft); }
 .chat-log { display: grid; gap: 14px; padding-bottom: 16px; }
-/* Scrolling to the newest reply stops above the sticky message box, so its Read aloud button shows. */
-.chat-log > :last-child { scroll-margin-bottom: 96px; }
 .msg { display: flex; }
 .msg.user { justify-content: flex-end; }
 .bubble { max-width: min(620px, 88%); padding: 12px 16px; border-radius: 20px; overflow-wrap: anywhere; }

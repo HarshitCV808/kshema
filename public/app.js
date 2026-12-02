@@ -663,7 +663,15 @@ function renderChatLog() {
   if (!log) return;
   log.innerHTML = person().chat.map(msgHtml).join("");
   log.setAttribute("aria-busy", busy);
-  log.lastElementChild?.scrollIntoView({ block: "end" });
+  scrollChatEnd();
+}
+
+// Shows the newest message fully above the sticky message box (and its Read aloud button with it).
+function scrollChatEnd() {
+  const last = $("#chat-log")?.lastElementChild, box = $(".composer");
+  if (!last || !box) return;
+  const gap = last.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 12;
+  if (gap > 0) window.scrollBy(0, gap);
 }
 
 let painting = false;
@@ -675,7 +683,7 @@ function paintReply(m) {
     if (!m.pending) return; // the reply already finished and was drawn with its Read aloud button
     const el = $("#chat-log .msg.bot:last-child .bubble");
     if (el) el.innerHTML = md(m.content);
-    $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
+    scrollChatEnd();
   });
 }
 
@@ -1184,7 +1192,7 @@ function render() {
   renderDock();
   $("#main").innerHTML = VIEWS[view]();
   rollCount();
-  if (view === "ask") $("#chat-log")?.lastElementChild?.scrollIntoView({ block: "end" });
+  if (view === "ask") scrollChatEnd();
 }
 
 // The dock is built once per language. A turmeric copy of it sits on top, clipped to the active tab,
