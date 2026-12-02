@@ -1594,6 +1594,7 @@ document.addEventListener("change", (e) => {
   if (el.dataset.action === "vital-type") $("#sheet .vital-fields").innerHTML = vitalFields(el.value);
   else if (el.name === "days" && !el.form.querySelector('[name="days"]:checked')) el.checked = true; // a medicine needs a day
   else if (el.name === "start" && el.form?.end) el.form.end.min = el.value;
+  else if (el.name === "danger" && el.checked) openEmergency(false, t("checkDanger")); // at once, as the form promises: no scrolling to "Check"
   else if (el.name === "sys" || el.name === "dia") {
     const f = el.form;
     f.dia.setCustomValidity(f.sys.value && f.dia.value && +f.sys.value <= +f.dia.value ? t("bpOrder") : "");
