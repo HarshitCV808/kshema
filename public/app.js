@@ -213,7 +213,8 @@ function openSignIn() {
       <button type="button" role="radio" aria-checked="${!up}" data-action="auth-mode" data-v="in">${esc(t("signInTab"))}</button>
       <button type="button" role="radio" aria-checked="${up}" data-action="auth-mode" data-v="up">${esc(t("signUpTab"))}</button></div>
     ${field(t("email"), `<input type="email" name="email" autocomplete="email" required>`)}
-    ${field(t("password"), `<input type="password" name="password" minlength="6" autocomplete="${up ? "new-password" : "current-password"}" required>`, up ? t("passwordHint") : "")}
+    ${field(t("password"), `<input type="password" name="password" minlength="6" autocomplete="${up ? "new-password" : "current-password"}" autocapitalize="none" spellcheck="false" required>`, up ? t("passwordHint") : "")
+      .replace(/(<input[^>]*>)/, `<div class="pw">$1<button type="button" class="pw-toggle" data-action="toggle-pw" aria-pressed="false" aria-label="${esc(t("showPasswordLabel"))}">${icon("eye", 18)}<span>${esc(t("showPassword"))}</span></button></div>`)}
     <p class="auth-error" role="alert"></p>
     ${up ? "" : `<button type="button" class="link-btn" data-action="forgot">${esc(t("forgot"))}</button>`}
     <div class="demo-offer">
@@ -233,6 +234,12 @@ function openSignIn() {
     toast(t("signedInAs", { email }));
     if (!state.settings.consent) setTimeout(openWelcome);
   }, { submitLabel: up ? t("signUpTab") : t("signInTab"), locked: !currentUser() && !state.settings.guest, full: !currentUser() && !state.settings.guest });
+  fitPw(); document.fonts?.ready.then(fitPw); // again once the web font has its real width
+}
+// Typed text stops before the Show/Hide button, whose width depends on the language and text size.
+function fitPw() {
+  const b = $("#sheet .pw-toggle");
+  if (b) b.previousElementSibling.style.paddingRight = `${b.offsetWidth + 8}px`;
 }
 
 async function leaveAccount(wipeIt) {
@@ -1118,16 +1125,32 @@ function rollCount() {
 }
 
 let enterTimer = 0;
-function route(focus = true) {
-  if ($("#sheet").open && !sheetLocked) $("#sheet").close();
-  const v = location.hash.slice(1);
-  view = VIEWS[v] ? v : "today";
-  lastLeft = null;
-  // Screens stagger in only when opened, never on the re-renders that follow a tap.
+// Screens stagger in only when opened, never on the re-renders that follow a tap.
+function enterMain() {
   const main = $("#main");
   main.classList.add("enter");
   clearTimeout(enterTimer);
-  enterTimer = setTimeout(() => main.classList.remove("enter"), 700);
+  enterTimer = setTimeout(() => main.classList.remove("enter"), 900);
+}
+
+// Closes the sheet. The first-visit sign-in page lifts away while the app rises in behind it.
+function closeSheet() {
+  const d = $("#sheet");
+  if (!d.open) return;
+  const wasGate = sheetLocked || d.classList.contains("full");
+  sheetLocked = false;
+  if (wasGate) enterMain();
+  if (!d.classList.contains("full") || matchMedia("(prefers-reduced-motion: reduce)").matches) return d.close();
+  d.classList.add("leaving");
+  setTimeout(() => d.classList.contains("leaving") && d.close(), 420);
+}
+
+function route(focus = true) {
+  if ($("#sheet").open && !sheetLocked && !$("#sheet").classList.contains("leaving")) $("#sheet").close();
+  const v = location.hash.slice(1);
+  view = VIEWS[v] ? v : "today";
+  lastLeft = null;
+  enterMain();
   render();
   if (focus) {
     $("#main").focus({ preventScroll: true });
@@ -1142,6 +1165,8 @@ let sheetLocked = false;
 
 function openSheet(title, body, onSubmit, { submitLabel = t("save"), locked = false, full = false } = {}) {
   const d = $("#sheet");
+  if (d.classList.contains("leaving")) d.close(); // a new sheet replaces the one lifting away
+  d.classList.remove("leaving");
   d.classList.toggle("full", full); // a full-screen page rather than a sheet (first-visit sign-in)
   sheetSubmit = onSubmit;
   sheetLocked = locked;
@@ -1468,6 +1493,15 @@ document.addEventListener("click", async (e) => {
     case "search": return openSearch();
     case "close-emergency": return $("#emergency").close();
     case "close-sheet": return $("#sheet").close();
+    case "toggle-pw": {
+      const input = el.parentElement.querySelector("input");
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      el.setAttribute("aria-pressed", String(show));
+      el.setAttribute("aria-label", t(show ? "hidePasswordLabel" : "showPasswordLabel"));
+      el.innerHTML = `${icon(show ? "eyeOff" : "eye", 18)}<span>${esc(t(show ? "hidePassword" : "showPassword"))}</span>`;
+      return fitPw();
+    }
     case "open-med": return openMed(id);
     case "open-vital": return openVital(el.dataset.type);
     case "open-visit": return openVisit(id);
@@ -1539,8 +1573,7 @@ document.addEventListener("click", async (e) => {
     case "guest":
       state.settings.guest = true;
       save();
-      sheetLocked = false;
-      $("#sheet").close();
+      closeSheet();
       if (!state.settings.consent) openWelcome();
       return;
     case "open-signin":
@@ -1556,8 +1589,7 @@ document.addEventListener("click", async (e) => {
       state.settings.guest = true;
       state.demo = true;
       save();
-      sheetLocked = false;
-      if ($("#sheet").open) $("#sheet").close();
+      closeSheet();
       if (location.hash !== "#today") location.hash = "#today";
       render();
       return toast(t("demoLoaded"));
@@ -1613,7 +1645,7 @@ document.addEventListener("submit", (e) => {
   if (form.closest("#sheet")) {
     const finish = (result) => {
       if (result === false) return;
-      $("#sheet").close();
+      closeSheet();
       save();
       render();
       $("#main").focus({ preventScroll: true });

@@ -30,6 +30,14 @@ await check("first visit opens the sign-in sheet", async () => {
   await phone.goto(SITE);
   await sheet(phone).getByRole("heading", { name: "Sign in to Kshema" }).waitFor({ timeout: 5000 });
 });
+await check("the password can be shown and hidden", async () => {
+  await phone.fill("#sheet [name=password]", "abc");
+  await phone.getByRole("button", { name: "Show password" }).click();
+  ok((await phone.getAttribute("#sheet [name=password]", "type")) === "text", "password not shown");
+  await phone.getByRole("button", { name: "Hide password" }).click();
+  ok((await phone.getAttribute("#sheet [name=password]", "type")) === "password", "password not hidden again");
+  await phone.fill("#sheet [name=password]", "");
+});
 await check("create an account, then the welcome", async () => {
   await phone.getByRole("radio", { name: "Create account" }).click();
   await phone.fill("#sheet [name=email]", email);

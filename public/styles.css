@@ -721,6 +721,18 @@ dialog.full .sheet-body { width: min(100%, 480px); margin: -22px auto 0; padding
 dialog.full .sheet-foot { justify-content: center; background: var(--paper); }
 dialog.full .sheet-foot .btn { width: min(100%, 436px); }
 @media (min-width: 640px) { dialog.full[open] { transition-duration: 250ms; } }
+/* Leaving the sign-in page: it lifts and fades while the app's screen rises in underneath. */
+dialog.full.leaving { opacity: 0; transform: translateY(-3%) scale(1.02); pointer-events: none;
+  transition: opacity 260ms var(--ease-out), transform 420ms var(--ease-out), overlay 420ms allow-discrete, display 420ms allow-discrete; }
+dialog.full.leaving::backdrop { opacity: 0; }
+
+/* Password with a show/hide button inside the box. */
+.pw { position: relative; }
+.pw input { width: 100%; }
+.pw-toggle { position: absolute; inset: 4px 4px 4px auto; display: inline-flex; align-items: center; gap: 6px; min-width: 44px; padding: 0 12px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--indigo-ink, var(--ink-2)); font: 600 0.9rem var(--head); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.pw-toggle:active { background: var(--tile-2); }
+.pw-toggle:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; }
 
 /* Small phones: equal dock tabs (each a full tap target) and buttons that may wrap long words. */
 @media (max-width: 400px) {

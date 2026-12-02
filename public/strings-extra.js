@@ -3,6 +3,7 @@ import { STRINGS } from "./i18n.js";
 
 const EXTRA = {
   en: {
+    showPassword: "Show", hidePassword: "Hide", showPasswordLabel: "Show password", hidePasswordLabel: "Hide password",
     deleteAllConfirmAccount: "Delete all medicines, readings, visits, reports and chats from this device and from your account on every device? This can't be undone.",
     navMore: "More",
     welcomeBody: "Keep each family member's medicines, readings, visits and reports in one place, and ask health questions in Kannada, Hindi or English.",
@@ -64,6 +65,7 @@ const EXTRA = {
     faq7q: "Can the AI read handwriting?", faq7a: "Often, but not always. Always check scanned prescriptions and reports against the paper before saving.",
   },
   kn: {
+    showPassword: "ತೋರಿಸಿ", hidePassword: "ಮರೆಮಾಡಿ", showPasswordLabel: "ಪಾಸ್‌ವರ್ಡ್ ತೋರಿಸಿ", hidePasswordLabel: "ಪಾಸ್‌ವರ್ಡ್ ಮರೆಮಾಡಿ",
     deleteAllConfirmAccount: "ಈ ಸಾಧನ ಮತ್ತು ನಿಮ್ಮ ಖಾತೆಯಿಂದ (ಎಲ್ಲಾ ಸಾಧನಗಳಲ್ಲಿ) ಎಲ್ಲಾ ಔಷಧಿಗಳು, ಮಾಪನಗಳು, ಭೇಟಿಗಳು, ವರದಿಗಳು ಮತ್ತು ಸಂಭಾಷಣೆಗಳನ್ನು ಅಳಿಸಬೇಕೆ? ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     navMore: "ಇನ್ನಷ್ಟು",
     welcomeBody: "ಕುಟುಂಬದ ಪ್ರತಿಯೊಬ್ಬರ ಔಷಧಿಗಳು, ಮಾಪನಗಳು, ಭೇಟಿಗಳು ಮತ್ತು ವರದಿಗಳನ್ನು ಒಂದೇ ಕಡೆ ಇಡಿ, ಮತ್ತು ಕನ್ನಡ, ಹಿಂದಿ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಆರೋಗ್ಯ ಪ್ರಶ್ನೆ ಕೇಳಿ.",
@@ -125,6 +127,7 @@ const EXTRA = {
     faq7q: "AI ಕೈಬರಹ ಓದಬಲ್ಲದೇ?", faq7a: "ಬಹಳಷ್ಟು ಸಲ, ಆದರೆ ಯಾವಾಗಲೂ ಅಲ್ಲ. ಉಳಿಸುವ ಮೊದಲು ಯಾವಾಗಲೂ ಕಾಗದದೊಂದಿಗೆ ಹೋಲಿಸಿ.",
   },
   hi: {
+    showPassword: "दिखाएं", hidePassword: "छिपाएं", showPasswordLabel: "पासवर्ड दिखाएं", hidePasswordLabel: "पासवर्ड छिपाएं",
     deleteAllConfirmAccount: "इस डिवाइस और आपके खाते (सभी डिवाइस) से सभी दवाइयां, रीडिंग, विज़िट, रिपोर्ट और बातचीत हटाएं? यह वापस नहीं आएगा।",
     navMore: "और",
     welcomeBody: "परिवार के हर सदस्य की दवाइयां, रीडिंग, विज़िट और रिपोर्ट एक जगह रखें, और कन्नड़, हिंदी या अंग्रेज़ी में सेहत से जुड़े सवाल पूछें।",
