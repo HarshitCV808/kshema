@@ -590,8 +590,7 @@ function msgHtml(m, i) {
   const body = m.pending && !m.content
     ? `<span class="typing"><span></span><span></span><span></span>${esc(m.status || t("thinking"))}</span>`
     : md(m.content);
-  const speak = !m.pending && !m.error && "speechSynthesis" in globalThis
-    ? `<button class="link-btn small" data-action="speak" data-i="${i}">${icon("speaker", 16)}${esc(t("readAloud"))}</button>` : "";
+  const speak = !m.pending && !m.error ? readBtn(i) : "";
   return `<div class="msg bot${m.error ? " err" : ""}"><div class="bubble">${body}${speak}</div></div>`;
 }
 
@@ -798,14 +797,119 @@ function toggleMic() {
   $(".mic").setAttribute("aria-pressed", "true");
 }
 
-function speak(i) {
+// ---------- Read aloud ----------
+// The device's own voice when it has one for the language (instant, offline). Most phones and laptops
+// have no Kannada voice and many no Hindi one; then Gemini speaks it through /api/speak.
+let reading = null; // { i, loading, stop }
+const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+const plainText = (s) => s.replace(/\*\*/g, "").replace(/^[-*•]\s+/gm, "").replace(/^#+\s*/gm, "");
+
+function readBtn(i) {
+  const on = reading?.i === i;
+  const label = on ? t(reading.loading ? "readLoading" : "stopReading") : t("readAloud");
+  return `<button class="link-btn small read-btn${on && reading.loading ? " loading" : ""}" data-action="speak" data-i="${i}" aria-pressed="${on}">${icon(on ? "stop" : "speaker", 16)}${esc(label)}</button>`;
+}
+function showReading(i) {
+  const b = $(`.read-btn[data-i="${i}"]`);
+  if (b) b.outerHTML = readBtn(i);
+}
+function stopReading() {
+  const r = reading;
+  if (!r) return;
+  reading = null;
+  r.stop?.();
+  showReading(r.i);
+}
+
+// Pieces of whole sentences up to `max` characters: the device voice cuts off long text in some
+// browsers, and the server takes one short piece at a time.
+// The first piece is shorter so speech starts sooner; the rest is fetched while it plays.
+function speechChunks(text, max, first = max) {
+  const out = [];
+  for (const s of text.split(/(?<=[.!?।])\s+|\n+/)) {
+    for (let k = 0; k < s.length; k += max) {
+      const part = s.slice(k, k + max).trim();
+      if (!part) continue;
+      if (out.length && out.at(-1).length + part.length < (out.length === 1 ? first : max)) out[out.length - 1] += ` ${part}`;
+      else out.push(part);
+    }
+  }
+  return out;
+}
+
+// undefined while the browser's voice list hasn't loaded yet (Chrome loads it late), null if no voice fits.
+function deviceVoice(lang) {
+  const all = "speechSynthesis" in globalThis ? speechSynthesis.getVoices() : [];
+  if (!all.length) return "speechSynthesis" in globalThis ? undefined : null;
+  const want = SPEECH_LANG[lang].toLowerCase();
+  const norm = (v) => v.lang.toLowerCase().replace("_", "-");
+  // A natural-sounding voice for the exact region first, e.g. an Indian English voice over a US one.
+  const score = (v) => (norm(v) === want ? 4 : 0) + (/natural|neural|premium|enhanced/i.test(v.name) ? 2 : 0) + (/google/i.test(v.name) ? 1 : 0);
+  return all.filter((v) => norm(v).startsWith(want.slice(0, 2))).sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
+async function speak(i) {
+  const again = reading?.i === i;
+  stopReading();
+  if (again) return; // the button reads "Stop reading" while it speaks
   const m = person().chat[i];
   if (!m) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(m.content.replace(/\*\*/g, "").replace(/^[-*•]\s+/gm, ""));
-  u.lang = SPEECH_LANG[state.settings.lang];
-  u.rate = 0.95;
-  speechSynthesis.speak(u);
+  const lang = state.settings.lang;
+  const text = plainText(m.content);
+  // iOS plays audio only from a tap; starting a silent clip now lets the Gemini voice play later.
+  const audio = new Audio(SILENT);
+  audio.play().catch(() => {});
+  const r = (reading = { i, loading: true });
+  showReading(i);
+  // Picked without waiting when possible: iOS speaks only straight from the tap.
+  let voice = deviceVoice(lang);
+  if (voice === undefined) {
+    await new Promise((ok) => { speechSynthesis.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 800); });
+    voice = deviceVoice(lang) ?? null;
+    if (reading !== r) return;
+  }
+
+  if (voice) {
+    const parts = speechChunks(text, 220);
+    r.stop = () => speechSynthesis.cancel();
+    parts.forEach((p, k) => {
+      const u = new SpeechSynthesisUtterance(p);
+      u.voice = voice;
+      u.lang = voice.lang;
+      u.rate = 0.95;
+      if (k === parts.length - 1) u.onend = u.onerror = () => reading === r && stopReading();
+      speechSynthesis.speak(u);
+    });
+    r.loading = false;
+    return showReading(i);
+  }
+
+  const ctrl = new AbortController();
+  const urls = [];
+  r.stop = () => { ctrl.abort(); audio.pause(); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  const fetchPart = async (p) => {
+    const res = await fetch("/api/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: p, lang }), signal: ctrl.signal });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "failed");
+    const url = URL.createObjectURL(await res.blob());
+    urls.push(url);
+    return url;
+  };
+  try {
+    const parts = speechChunks(text, 300, 120);
+    let next = fetchPart(parts[0]);
+    for (let k = 0; k < parts.length; k++) {
+      const url = await next;
+      if (k + 1 < parts.length) (next = fetchPart(parts[k + 1])).catch(() => {}); // fetched while this piece plays
+      if (reading !== r) return;
+      if (r.loading) { r.loading = false; showReading(i); }
+      audio.src = url;
+      await audio.play();
+      await new Promise((ok, fail) => { audio.onended = ok; audio.onerror = fail; });
+    }
+  } catch (e) {
+    if (reading === r) toast(errText(e.message || "failed"));
+  }
+  if (reading === r) stopReading();
 }
 
 // ---------- Guided symptom check ----------
@@ -1126,11 +1230,15 @@ function rollCount() {
 
 let enterTimer = 0;
 // Screens stagger in only when opened, never on the re-renders that follow a tap.
-function enterMain() {
+// "enter": the staggered rise after signing in. "swap": a quick fade between tabs, which people
+// tap often, so the new screen is readable at once instead of building up for half a second.
+function enterMain(kind = "enter") {
   const main = $("#main");
-  main.classList.add("enter");
+  main.classList.remove("enter", "swap");
+  void main.offsetWidth; // restart the animation when tabs are tapped quickly
+  main.classList.add(kind);
   clearTimeout(enterTimer);
-  enterTimer = setTimeout(() => main.classList.remove("enter"), 900);
+  enterTimer = setTimeout(() => main.classList.remove(kind), kind === "enter" ? 900 : 200);
 }
 
 // Closes the sheet. The first-visit sign-in page lifts away while the app rises in behind it.
@@ -1147,10 +1255,11 @@ function closeSheet() {
 
 function route(focus = true) {
   if ($("#sheet").open && !sheetLocked && !$("#sheet").classList.contains("leaving")) $("#sheet").close();
+  stopReading();
   const v = location.hash.slice(1);
   view = VIEWS[v] ? v : "today";
   lastLeft = null;
-  enterMain();
+  enterMain("swap");
   render();
   if (focus) {
     $("#main").focus({ preventScroll: true });

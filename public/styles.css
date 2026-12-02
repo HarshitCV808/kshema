@@ -643,6 +643,8 @@ span.flag { white-space: nowrap; padding: 0 6px; border-radius: 6px; background:
 
 /* A screen's parts arrive in order when it opens: the band first, then the page. */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes swap { from { opacity: 0.4; } }
+main.swap { animation: swap 160ms var(--ease-out); }
 main.enter :is(.page-head, .day-head) > *,
 main.enter :is(.today-main, .today-side, .list, .readings-grid, .menu-groups, .family, .faq, .privacy-page, .chat-log) > *,
 main.enter .page-head ~ :is(.seg, .card, .btn-row, p, .id-card, .summary, .empty, .note, .add-row),
@@ -771,3 +773,5 @@ button, .btn, .tabs a, .chip, .blister, .quick-btn, .menu a, .who-row, .call {
   .top { position: static; }
   html { scroll-padding-top: 16px; }
 }
+
+.read-btn.loading svg { animation: blink 1.2s infinite; }

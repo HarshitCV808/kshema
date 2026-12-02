@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { geminiJson, geminiStream } from "../lib/gemini.js";
+import { geminiJson, geminiSpeech, geminiStream } from "../lib/gemini.js";
 import { allowRequest } from "../server.js";
 
 // Fake Gemini responses: the real API needs a key, so these check our request and parsing.
@@ -59,6 +59,18 @@ test("a used-up free quota on the main model falls back too (quotas are per mode
   globalThis.fetch = async (url) => (urls.push(url), replies.shift());
   assert.deepEqual(await geminiJson("x", { schema: {} }), { ok: true });
   assert.match(urls[1], /gemini-3\.5-flash-lite:/);
+});
+
+test("read-aloud asks a speech model for audio and falls back to the lighter one", async () => {
+  const calls = [];
+  const replies = [new Response("busy", { status: 503 }),
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "UklGRg==" } }] } }] }), { status: 200 })];
+  globalThis.fetch = async (url, init) => (calls.push({ url, body: JSON.parse(init.body) }), replies.shift());
+  assert.deepEqual(await geminiSpeech("ಜ್ವರ"), { mimeType: "audio/wav", data: "UklGRg==" });
+  assert.match(calls[0].url, /gemini-3\.8-flash-tts:/);
+  assert.match(calls[1].url, /gemini-3\.8-flash-lite-tts:/);
+  assert.deepEqual(calls[0].body.generationConfig.responseModalities, ["AUDIO"]);
+  assert.match(calls[0].body.contents[0].parts[0].text, /ಜ್ವರ$/);
 });
 
 test("rate limit: 20 AI requests per visitor per 10 minutes", () => {

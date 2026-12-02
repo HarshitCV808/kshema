@@ -48,6 +48,7 @@ const ICONS = {
   clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
   mic: '<rect width="6" height="12" x="9" y="2" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   speaker: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -169,7 +170,7 @@ export async function shrinkImage(file) {
 
 const ERRORS = {
   missing_key: "errNoKey", busy: "errBusy", offline: "errOffline", refused: "errRefused", too_large: "fileTooBig",
-  bad_file: "fileType", no_local_ai: "errNoLocalAi", no_model: "errNoModel", scanned_pdf: "errScannedPdf",
+  bad_file: "fileType", no_local_ai: "errNoLocalAi", no_model: "errNoModel", scanned_pdf: "errScannedPdf", no_voice: "errNoVoice",
   wrong_login: "authWrong", account_exists: "authExists", weak_password: "authWeak", bad_email: "authEmail",
   auth_failed: "authFailed", confirm_email: "authConfirm", signed_out: "authSignedOut", sync_failed: "syncFailed",
 };

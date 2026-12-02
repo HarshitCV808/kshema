@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { findRedFlags } from "./lib/redflags.js";
 import { LANGS, LEVELS, REPORT_PROMPT, REPORT_SCHEMA, RX_PROMPT, RX_SCHEMA, SYSTEM_PROMPT } from "./lib/prompts.js";
 import { HttpError, LOCAL_MODEL, localJson, localStream, pdfText } from "./lib/local-ai.js";
-import { GEMINI_MODEL, geminiJson, geminiStream } from "./lib/gemini.js";
+import { GEMINI_MODEL, geminiJson, geminiSpeech, geminiStream } from "./lib/gemini.js";
 
 const PUBLIC = fileURLToPath(new URL("./public/", import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -193,6 +193,18 @@ async function report(req, res) {
   sendJson(res, 200, await extract(body, `${REPORT_PROMPT}\nWrite title and summary in ${lang(body.lang)}.`, REPORT_SCHEMA));
 }
 
+// A short piece of a reply as speech. The page sends ~300 characters at a time: a long reply
+// as one WAV would pass Vercel's 4.5 MB response limit, and short pieces start playing sooner.
+async function speak(req, res) {
+  const body = await readJson(req);
+  const text = String(body.text || "").trim().slice(0, 400);
+  if (!text) throw new HttpError(400, "failed");
+  if (PROVIDER !== "gemini") throw new HttpError(501, "no_voice");
+  const audio = await geminiSpeech(text);
+  res.writeHead(200, { "content-type": audio.mimeType, "cache-control": "no-store" });
+  res.end(Buffer.from(audio.data, "base64"));
+}
+
 // Prescription photo to a draft medicine list; the page asks the family to check every line.
 async function prescription(req, res) {
   const body = await readJson(req);
@@ -231,7 +243,7 @@ async function serveStatic(req, res) {
 // attributes are allowed because the page sets per-medicine colours with them.
 const SECURITY_HEADERS = {
   "content-security-policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src 'self' blob: data:; " +
     `img-src 'self' data: blob:; connect-src 'self'${SUPABASE ? ` ${new URL(SUPABASE.url).origin}` : ""}; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
@@ -264,6 +276,7 @@ export async function handle(req, res) {
     if (req.method === "POST" && req.url === "/api/chat") return await chat(req, res);
     if (req.method === "POST" && req.url === "/api/report") return await report(req, res);
     if (req.method === "POST" && req.url === "/api/prescription") return await prescription(req, res);
+    if (req.method === "POST" && req.url === "/api/speak") return await speak(req, res);
     if (req.method === "GET") return await serveStatic(req, res);
     sendJson(res, 405, { error: "method_not_allowed" });
   } catch (err) {
