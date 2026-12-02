@@ -15,6 +15,7 @@ test("blood pressure levels", () => {
   assert.equal(classifyVital(bp(150, 95)), "high");
   assert.equal(classifyVital(bp(185, 100)), "urgent");
   assert.equal(classifyVital(bp(85, 55)), "low");
+  assert.equal(classifyVital(bp(165, 58)), "high"); // high upper number wins over a low lower one
   assert.equal(classifyVital(bp(75, 50)), "urgent"); // shock range
 });
 
@@ -78,6 +79,8 @@ test("reminders: overdue untaken doses within an hour, visits 24h and 1h ahead",
 
   r = dueReminders({ meds: [], taken: {}, appts, slotTimes }, at("10:30"));
   assert.deepEqual(r.map((x) => x.key), ["appt:v:2026-11-20T10:00:24"]);
+  r = dueReminders({ meds: [], taken: {}, appts, slotTimes }, new Date("2026-11-20T09:30"));
+  assert.deepEqual(r.map((x) => x.key), ["appt:v:2026-11-20T10:00:1"]); // the hour before: the 1-hour reminder
 });
 
 test("red flags in English, Kannada, Hindi and romanised text", () => {

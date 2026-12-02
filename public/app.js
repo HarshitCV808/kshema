@@ -142,7 +142,10 @@ addEventListener("online", () => unsynced && flushPush());
 
 // The account has a version this device hasn't seen, and this device has changes of its own: keep both.
 async function mergeAccount() {
+  // A reply is streaming into the current records: merging now would swap them out from under it. The change
+  // stays marked unsynced and uploads (merging then) on the save after the reply.
   const row = await pull();
+  if (busy) throw new Error("busy"); // checked after the pull too: a question may have been sent meanwhile
   if (!row) return localStorage.removeItem(SYNCED); // the account was emptied elsewhere: upload this device's copy
   let base;
   try {
@@ -192,7 +195,7 @@ async function syncDown() {
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible" || !cloudReady() || !currentUser() || unsynced || busy) return;
   const row = await pull().catch(() => null);
-  if (row && !sameVersion(row.updated_at, localStorage.getItem(SYNCED)) && !unsynced && !$("dialog[open]")) {
+  if (row && !sameVersion(row.updated_at, localStorage.getItem(SYNCED)) && !unsynced && !busy && !$("dialog[open]")) {
     state = normalize(row.data);
     state.owner = currentUser().id;
     localStorage.setItem(KEY, JSON.stringify(state));
@@ -292,6 +295,9 @@ const initial = (name) => {
 const cover = (p, size = "") =>
   `<span class="cover ${size}" style="--cover:${esc(p.color || "#E9A45B")}" aria-hidden="true">${esc(initial(nameOf(p)))}</span>`;
 
+// tel: opens the phone's dialer with 108 filled in; the person still presses call.
+const callBtn = () => `<a class="btn danger small" href="tel:108" aria-label="${esc(t("call108"))}">${icon("phone", 16)}108</a>`;
+
 function callLinks(mental) {
   return `<ul class="calls">
     <li><a class="call primary" href="tel:112">${icon("phone")}${esc(t("call112"))}</a></li>
@@ -314,10 +320,13 @@ function nextSlot(p, key) {
 
 function alertsFor(p, key) {
   const notes = [];
-  for (const v of latestVitals(p)) {
-    const k = adviceKey(v);
-    if (k && Date.now() - new Date(v.at) < 864e5) notes.push(`<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p></div>`);
-  }
+  // Today's dangerous readings: the worst one in full with a call button, the rest as short rows to Readings,
+  // so a bad day doesn't push the medicines off the screen.
+  const danger = latestVitals(p).filter((v) => Date.now() - new Date(v.at) < 864e5 && adviceKey(v))
+    .sort((a, b) => (classifyVital(b) === "urgent") - (classifyVital(a) === "urgent"));
+  danger.forEach((v, i) => notes.push(i
+    ? `<a class="note danger compact" href="#readings">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(`lvl_${classifyVital(v)}`))}</p>${icon("chevron", 16)}</a>`
+    : `<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(adviceKey(v)))}</p>${callBtn()}</div>`));
   const refills = p.meds.filter((m) => isOngoing(m, key)).map((m) => [m, stockDays(m)]).filter(([, d]) => d !== null && d <= 5);
   if (refills.length) notes.push(`<div class="note">${icon("pill", 18)}<p><strong>${esc(t("refillSoon"))}</strong> ${refills.map(([m, d]) => esc(`${m.name}: ${t("daysLeft", { n: d })}`)).join("; ")}</p></div>`);
   const next = upcomingAppts(p)[0];
@@ -548,7 +557,7 @@ function viewReadings() {
   const missing = types.filter((type) => !p.vitals.some((v) => v.type === type));
   const recent = [...p.vitals].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 15);
   return `${pageHead(t("navVitals"), `<button class="btn" data-action="open-vital">${icon("plus")}${esc(t("logReading"))}</button>`, esc(forLine(p)))}
-    ${alerts.map(([v, k]) => `<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p><a class="btn danger small" href="tel:108">108</a></div>`).join("")}
+    ${alerts.map(([v, k]) => `<div class="note danger" role="alert">${icon("alert", 18)}<p><strong>${esc(t(v.type))} ${esc(formatVital(v))}</strong> ${esc(t(k))}</p>${callBtn()}</div>`).join("")}
     ${p.vitals.length ? `<div class="seg" role="radiogroup" aria-label="${esc(t("showLast"))}">${[7, 30, 90].map((d) =>
       `<button role="radio" aria-checked="${range === d}" data-action="range" data-days="${d}">${esc(t("daysN", { n: d }))}</button>`).join("")}</div>` : ""}
     <div class="readings-grid">${cards}</div>
@@ -1440,7 +1449,7 @@ function toggleDose(id, slot) {
   const tracked = !empty(m.stock);
   if (day[k]) {
     delete day[k];
-    if (tracked) m.stock += n;
+    if (tracked) m.stock = Number(m.stock) + n; // Number(): an imported backup may hold "30"
   } else {
     day[k] = Date.now();
     justTicked.add(k);
@@ -1554,7 +1563,8 @@ document.addEventListener("click", async (e) => {
       return toast(t("demoLoaded"));
     }
     case "delete-all":
-      return confirmThen(t("deleteAllConfirm"), () => {
+      // Signed in, the emptied notebook uploads too, so say it clears the account everywhere.
+      return confirmThen(t(currentUser() ? "deleteAllConfirmAccount" : "deleteAllConfirm"), () => {
         const lang = state.settings.lang;
         localStorage.removeItem(KEY);
         state = blank();

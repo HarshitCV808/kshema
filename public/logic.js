@@ -72,8 +72,8 @@ export function classifyVital(v) {
       const sys = Number(v.values.sys);
       const dia = Number(v.values.dia);
       if (sys >= 180 || dia >= 120 || sys < 80) return "urgent";
+      if (sys >= 140 || dia >= 90) return "high"; // before "low": 165/58 is high BP with a low lower number
       if (sys < 90 || dia < 60) return "low";
-      if (sys >= 140 || dia >= 90) return "high";
       if (sys >= 130 || dia >= 80) return "watch";
       return "ok";
     }
@@ -158,7 +158,7 @@ export function dueReminders({ meds, taken, appts, slotTimes }, now = new Date()
   }
   for (const a of appts) {
     const at = new Date(`${a.date}T${a.time}`);
-    for (const lead of [24, 1]) {
+    for (const lead of [1, 24]) { // nearest first, so the 1-hour reminder isn't hidden by the 24-hour one
       if (now >= at - lead * HOUR && now < at) {
         // Date and time in the key so an edited (rescheduled) visit reminds again.
         out.push({ key: `appt:${a.id}:${a.date}T${a.time}:${lead}`, kind: "appt", appt: a, lead });

@@ -241,6 +241,7 @@ details[open] > summary::after { transform: rotate(-135deg); }
 .note p, .note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .note strong { font-family: var(--head); }
 .note.danger { background: var(--red-soft); color: var(--red-ink); }
+.note.compact { align-items: center; padding-block: 10px; text-decoration: none; } /* the 2nd, 3rd… alert: one line that opens Readings */
 .note .btn { flex: none; }
 
 .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 14px; background: var(--tile-2); box-shadow: inset 0 0 0 1px var(--line); }

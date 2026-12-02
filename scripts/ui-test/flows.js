@@ -57,5 +57,15 @@
   await test("welcome: demo family", async () => { await click('#sheet [data-action="load-demo"]'); eq($("#sheet").open, false, "welcome closed"); eq(S().people.length, 2, "demo people"); });
   await test("demo: Start my own", async () => { await go("#today"); await click('.note.demo [data-action="delete-all"]'); await confirm("yes"); await w(200); ok($("#sheet").open, "welcome did not reopen"); });
   await test("welcome: own name", async () => { fill("name", "Harshit"); fill("relation", "self"); await submit(); eq($("#sheet").open, false, "welcome closed"); eq(S().people[0].name, "Harshit", "name"); });
+  await test("several dangerous readings: worst in full with a 108 call, the rest as short rows", async () => {
+    for (const [type, value] of [["sugar", "45"], ["spo2", "86"]]) {
+      await go("#readings"); await click('.page-head [data-action="open-vital"]');
+      const sel = $("#sheet [name=type]"); sel.value = type; sel.dispatchEvent(new Event("change", { bubbles: true })); await w(50);
+      fill("value", value); await submit(); await w(100); $("#emergency")?.close();
+    }
+    await go("#today");
+    ok($('.note.danger:not(.compact) a[href="tel:108"]'), "no 108 call button on the main alert");
+    ok(document.querySelectorAll(".note.danger.compact").length >= 1, "no short row for the second reading");
+  });
   return results;
 })()
