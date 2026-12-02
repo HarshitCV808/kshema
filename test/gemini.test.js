@@ -52,6 +52,15 @@ test("an overloaded model falls back to the lighter one", async () => {
   await assert.rejects(geminiJson("x", { schema: {} }), { code: "busy" });
 });
 
+test("a used-up free quota on the main model falls back too (quotas are per model)", async () => {
+  const urls = [];
+  const replies = [new Response('{"error":{"status":"RESOURCE_EXHAUSTED"}}', { status: 429 }),
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }), { status: 200 })];
+  globalThis.fetch = async (url) => (urls.push(url), replies.shift());
+  assert.deepEqual(await geminiJson("x", { schema: {} }), { ok: true });
+  assert.match(urls[1], /gemini-3\.5-flash-lite:/);
+});
+
 test("rate limit: 20 AI requests per visitor per 10 minutes", () => {
   const t = 1_000_000;
   for (let i = 0; i < 20; i++) assert.ok(allowRequest("1.2.3.4", t + i));
